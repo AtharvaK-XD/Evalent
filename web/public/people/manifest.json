@@ -1,0 +1,108 @@
+{
+  "Business_Female_01": {
+    "pack": "Business_Female_01.evp",
+    "facial": true,
+    "textures": [
+      "f014_body_color.jpg",
+      "f014_body_normal.jpg",
+      "f014_head_color.jpg",
+      "f014_head_normal.jpg",
+      "f014_opacity_color.png"
+    ]
+  },
+  "Business_Female_02": {
+    "pack": "Business_Female_02.evp",
+    "facial": false,
+    "textures": [
+      "f015_body_color.jpg",
+      "f015_glasses_opacity_color.png",
+      "f015_head_color.jpg",
+      "f015_opacity_color.png"
+    ]
+  },
+  "Business_Female_03": {
+    "pack": "Business_Female_03.evp",
+    "facial": false,
+    "textures": [
+      "f016_body_color.jpg",
+      "f016_head_color.jpg",
+      "f016_opacity_color.png"
+    ]
+  },
+  "Business_Female_04": {
+    "pack": "Business_Female_04.evp",
+    "facial": true,
+    "textures": [
+      "f020_body_color.jpg",
+      "f020_body_normal.jpg",
+      "f020_head_color.jpg",
+      "f020_head_normal.jpg",
+      "f020_opacity_color.png"
+    ]
+  },
+  "Business_Male_01": {
+    "pack": "Business_Male_01.evp",
+    "facial": true,
+    "textures": [
+      "m005_body_color.jpg",
+      "m005_body_normal.jpg",
+      "m005_head_color.jpg",
+      "m005_head_normal.jpg",
+      "m005_opacity_color.png"
+    ]
+  },
+  "Business_Male_02": {
+    "pack": "Business_Male_02.evp",
+    "facial": false,
+    "textures": [
+      "m008_body_color.jpg",
+      "m008_head_color.jpg",
+      "m008_opacity_color.png"
+    ]
+  },
+  "Business_Male_03": {
+    "pack": "Business_Male_03.evp",
+    "facial": false,
+    "textures": [
+      "m020_body_color.jpg",
+      "m020_head_color.jpg",
+      "m020_opacity_color.png"
+    ]
+  },
+  "Business_Male_04": {
+    "pack": "Business_Male_04.evp",
+    "facial": false,
+    "textures": [
+      "m015_body_color.jpg",
+      "m015_head_color.jpg"
+    ]
+  },
+  "Business_Male_05": {
+    "pack": "Business_Male_05.evp",
+    "facial": true,
+    "textures": [
+      "m016_body_color.jpg",
+      "m016_body_normal.jpg",
+      "m016_head_color.jpg",
+      "m016_head_normal.jpg"
+    ]
+  },
+  "Business_Male_06": {
+    "pack": "Business_Male_06.evp",
+    "facial": true,
+    "textures": [
+      "m025_body_color.jpg",
+      "m025_body_normal.jpg",
+      "m025_head_color.jpg",
+      "m025_head_normal.jpg"
+    ]
+  },
+  "Business_Male_07": {
+    "pack": "Business_Male_07.evp",
+    "facial": false,
+    "textures": [
+      "m018_body_color.jpg",
+      "m018_head_color.jpg"
+    ]
+  }
+}

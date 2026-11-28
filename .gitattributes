@@ -1,0 +1,6 @@
+# Binary assets: never rewrite line endings.
+*.evp binary
+*.clip binary
+*.fbx binary
+*.jpg binary
+*.png binary

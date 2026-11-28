@@ -1,0 +1,11 @@
+{
+  "name": "evalent-pgtest",
+  "private": true,
+  "type": "module",
+  "description": "A throwaway in-process Postgres (with pgvector) used by the database tests",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-pgvector": "0.1.1",
+    "@electric-sql/pglite-socket": "0.3.1"
+  }
+}

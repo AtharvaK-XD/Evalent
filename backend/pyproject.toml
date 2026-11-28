@@ -1,0 +1,38 @@
+[project]
+name = "evalent-backend"
+version = "0.1.0"
+description = "Backend for Evalent, an AI mock interviewer"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic",
+    "asyncpg",
+    "fastapi",
+    "httpx",
+    "pydantic-settings",
+    "pyjwt[crypto]",
+    "uvicorn[standard]",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+# FastAPI's Depends() in argument defaults is the framework's normal style.
+flake8-bugbear = { extend-immutable-calls = ["fastapi.Depends"] }

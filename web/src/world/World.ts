@@ -1,0 +1,745 @@
+// The interview floor: renderer, camera, people. It lives for the whole visit behind every page.
+//
+// Camera modes:
+//   overview  a slow drift high above the floor (scrolling turns it)
+//   frame     a wide shot of one interviewer at their table (setup, waiting room)
+//   fly       a planned camera move (see shots.ts): a drone from space, an orbit, a crane, a walk
+//   met       standing in front of the table, face to face
+//   seated    in the chair across the table: where the interview happens
+//   walk      first person, WASD and the mouse
+//
+// The camera never jumps: every mode is reached through a critically damped spring, and planned
+// shots ease in and out. Things load without stalls: images are uploaded one per frame and shaders
+// are compiled before anyone appears.
+
+import * as THREE from "three"
+import { PointerLockControls } from "three/addons/controls/PointerLockControls.js"
+import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js"
+import { AVATARS, type Avatar } from "../call/avatars"
+import { FaceDriver } from "../call/faceDriver"
+import { loadSpace, texturesOf } from "./assets"
+import { drawDiagram, parseSketch } from "../call/SketchPad"
+import { buildWorld, chair, FLOOR, INTERVIEWER_Z, POD_X, TABLE_Z, type Built, type Obstacle } from "./build"
+import type { Mood } from "./face"
+import { Crowd, Person, type PersonSpec } from "./people"
+import { Post } from "./post"
+import { chooseTier, Governor, type Tier } from "./quality"
+import { planShot, savedArrival, type Shot, type ShotKind } from "./shots"
+import { Sky } from "./sky"
+
+const CROWD: PersonSpec[] = [
+    { body: "Business_Female_02", gender: "f" },
+    { body: "Business_Male_02", gender: "m" },
+    { body: "Business_Female_03", gender: "f" },
+    { body: "Business_Male_03", gender: "m" },
+    { body: "Business_Male_04", gender: "m" },
+    { body: "Business_Male_07", gender: "m" },
+]
+
+/** Where an interviewer sits, relative to their table's centre line. */
+const SEAT_Z = INTERVIEWER_Z - 0.02
+/** Your eyes, sitting across the table. */
+const SEATED_EYE = 1.2
+const SEATED_FOV = 40
+const WIDE_FOV = 42
+
+export interface Handlers {
+    /** Someone clicked an interviewer (or pressed E next to one). */
+    onPick?: (avatar: Avatar) => void
+    /** The camera reached the interviewer it was sent to. */
+    onArrive?: (avatar: Avatar) => void
+    /** First-person mode started or ended. */
+    onWalkChange?: (walking: boolean, near: Avatar | null) => void
+}
+
+type Mode = "overview" | "frame" | "fly" | "met" | "seated" | "walk"
+
+interface Pose {
+    position: THREE.Vector3
+    look: THREE.Vector3
+    fov: number
+}
+
+/** The next frame, or a moment later if the tab is in the background (where frames pause). */
+const nextFrame = () =>
+    new Promise<void>((resolve) => {
+        const done = () => {
+            window.clearTimeout(timer)
+            resolve()
+        }
+        const timer = window.setTimeout(done, 120)
+        requestAnimationFrame(done)
+    })
+
+/** Moves `current` toward `target` like a critically damped spring (no overshoot, no jerk). */
+function smoothDamp(current: THREE.Vector3, velocity: THREE.Vector3, target: THREE.Vector3, smoothTime: number, dt: number) {
+    const omega = 2 / smoothTime
+    const x = omega * dt
+    const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+    const change = current.clone().sub(target)
+    const temp = velocity.clone().addScaledVector(change, omega).multiplyScalar(dt)
+    velocity.sub(temp.clone().multiplyScalar(omega)).multiplyScalar(decay)
+    current.copy(target).add(change.add(temp).multiplyScalar(decay))
+}
+
+export class World {
+    private renderer: THREE.WebGLRenderer
+    private labels = new CSS2DRenderer()
+    private post: Post
+    private tier: Tier
+    private governor: Governor
+    private pixelRatio = 1
+    private scene = new THREE.Scene()
+    private camera = new THREE.PerspectiveCamera(WIDE_FOV, 1, 0.05, 2000)
+    private clock = new THREE.Clock()
+    private frameId = 0
+    private disposed = false
+    private built: Built
+    private sky: Sky
+    private crowd: Crowd | null = null
+    private interviewers = new Map<string, Person>()
+    private tags: CSS2DObject[] = []
+    private obstacles: Obstacle[] = []
+    private pointer = new THREE.Vector2()
+    private handlers: Handlers = {}
+    private mode: Mode = "overview"
+    private focus: Avatar | null = null
+    private tagsOn = true
+    private shiftWanted = 0
+    private shiftNow = 0
+    private orbit = 0
+    private position = new THREE.Vector3(19, 14, 21)
+    private velocity = new THREE.Vector3()
+    private look = new THREE.Vector3(0, 0.9, -1.5)
+    private lookVelocity = new THREE.Vector3()
+    private fov = WIDE_FOV
+    private roll = 0
+    private flight: { avatar: Avatar; seat: boolean; shot: Shot; start: number } | null = null
+    private controls: PointerLockControls
+    private keys = new Set<string>()
+    private near: Avatar | null = null
+    private observer: ResizeObserver
+    private heroLamp: THREE.SpotLight
+    private heroPod = -1
+    /** A soft light from your side of the table, so the face across from you reads even at night. */
+    private keyLight = new THREE.SpotLight(0xffeedd, 0, 7, 0.75, 0.9, 1.4)
+    private envTarget: THREE.WebGLRenderTarget | null = null
+    private host = { listening: false, thinking: false, nextNod: 0 }
+    /** Panelists sitting with the lead interviewer, and the chairs brought for them. */
+    private panel: Avatar[] = []
+    private panelChairs: THREE.Group | null = null
+    /** Mouth movement for whoever is speaking in the interview. */
+    readonly face = new FaceDriver()
+    readonly ready: Promise<void>
+
+    constructor(private hostElement: HTMLElement) {
+        this.renderer = new THREE.WebGLRenderer({ antialias: false, stencil: false, powerPreference: "high-performance" })
+        this.tier = chooseTier(this.renderer)
+        this.renderer.shadowMap.enabled = true
+        this.renderer.shadowMap.type = THREE.PCFShadowMap
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+        this.renderer.toneMappingExposure = 1.0
+        this.renderer.domElement.className = "world-canvas"
+        hostElement.appendChild(this.renderer.domElement)
+        this.labels.domElement.className = "world-labels"
+        hostElement.appendChild(this.labels.domElement)
+
+        this.post = new Post(this.renderer, this.scene, this.camera, this.tier)
+        this.governor = new Governor(this.tier, () => this.resize())
+
+        this.built = buildWorld(AVATARS.map((a) => ({ name: a.name, title: a.title })))
+        this.scene.add(this.built.room)
+        this.obstacles = this.built.obstacles
+        const sun = this.built.lights.sun
+        sun.shadow.mapSize.set(this.tier.shadowSize, this.tier.shadowSize)
+        this.sky = new Sky(this.built.lights)
+        this.scene.add(this.sky.group, ...this.sky.near)
+        // One lamp that casts shadows, moved to whichever table you are at (switching shadows on
+        // and off would recompile every material and stall a frame).
+        this.heroLamp = new THREE.SpotLight(0xffc98a, 0, 7, 1.0, 0.85, 1.6)
+        this.heroLamp.castShadow = true
+        this.heroLamp.shadow.mapSize.set(1024, 1024)
+        this.heroLamp.shadow.bias = -0.0006
+        this.heroLamp.shadow.normalBias = 0.02
+        this.heroLamp.shadow.radius = 5
+        this.heroLamp.shadow.camera.near = 0.5
+        this.heroLamp.shadow.camera.far = 4
+        this.scene.add(this.heroLamp, this.heroLamp.target)
+        this.scene.add(this.keyLight, this.keyLight.target)
+
+        this.camera.position.copy(this.position)
+        this.camera.lookAt(this.look)
+        this.controls = new PointerLockControls(this.camera, this.renderer.domElement)
+        this.controls.addEventListener("lock", () => this.handlers.onWalkChange?.(true, this.near))
+        this.controls.addEventListener("unlock", () => {
+            this.handlers.onWalkChange?.(false, null)
+            if (this.mode === "walk") this.overview({ shift: this.shiftWanted, tags: true })
+        })
+
+        this.observer = new ResizeObserver(() => this.resize())
+        this.observer.observe(hostElement)
+        window.addEventListener("pointermove", this.onPointer)
+        window.addEventListener("keydown", this.onKey)
+        window.addEventListener("keyup", this.onKeyUp)
+        this.resize()
+        this.ready = this.populate()
+        this.loop()
+        if (import.meta.env.DEV) Object.assign(window, { __world: this, __THREE: THREE })
+    }
+
+    /** Uploads an object's images one per frame and compiles its shaders, so it appears without a stall. */
+    private prepare = async (object: THREE.Object3D) => {
+        // A person's few images go up together (a few milliseconds), behind the loading screen.
+        for (const texture of texturesOf(object)) this.renderer.initTexture(texture)
+        await nextFrame()
+        const holder = new THREE.Group()
+        holder.add(object)
+        try {
+            await this.renderer.compileAsync(holder, this.camera, this.scene)
+        } catch {
+            // compiling ahead is only an optimisation
+        }
+        holder.remove(object)
+    }
+
+    private async populate() {
+        loadSpace().then(
+            (space) => {
+                this.sky.apply(space)
+                this.captureEnvironment()
+            },
+            (error) => console.warn("Space images did not load", error),
+        )
+        this.captureEnvironment()
+
+        AVATARS.forEach((avatar, i) => {
+            const spec: PersonSpec = { body: avatar.body, gender: avatar.voice === "female" ? "f" : "m" }
+            const person = new Person(spec, i + 11, "interviewer", this.prepare)
+            person.position.set(POD_X[i], 0, SEAT_Z)
+            person.setHeading(0)
+            this.scene.add(person.root)
+            this.interviewers.set(avatar.id, person)
+            const tag = document.createElement("button")
+            tag.type = "button"
+            tag.className = "world-tag"
+            tag.innerHTML = `<strong>${avatar.name}</strong><span>${avatar.title}</span>`
+            tag.addEventListener("click", () => this.handlers.onPick?.(avatar))
+            const label = new CSS2DObject(tag)
+            label.position.set(0, 1.85, 0)
+            person.root.add(label)
+            this.tags.push(label)
+        })
+        // The floor is "ready" once the interviewers are seated; the crowd arrives a moment later.
+        await Promise.all([...this.interviewers.values()].map((p) => p.ready.catch((e) => console.warn(e))))
+        const walkers = CROWD.map((spec, i) => new Person(spec, i + 1, "walker", this.prepare))
+        walkers.forEach((person) => this.scene.add(person.root))
+        this.crowd = new Crowd(walkers, this.obstacles, 7)
+        // Reflections of the real room, now that it has people in it.
+        void Promise.all(walkers.map((w) => w.ready.catch(() => {}))).then(() => this.captureEnvironment())
+    }
+
+    /** Reflections and soft ambient light taken from the room itself (instead of a stock photo). */
+    private captureEnvironment() {
+        const pmrem = new THREE.PMREMGenerator(this.renderer)
+        const previous = this.envTarget
+        const background = this.scene.environment
+        this.scene.environment = null
+        this.envTarget = pmrem.fromScene(this.scene, 0.02, 0.1, 1200, { position: new THREE.Vector3(0, 1.7, 0), size: 256 })
+        this.scene.environment = this.envTarget.texture
+        this.scene.environmentIntensity = 0.85
+        previous?.dispose()
+        pmrem.dispose()
+        void background
+    }
+
+    setHandlers(handlers: Handlers) {
+        this.handlers = handlers
+    }
+
+    /** What the floor is drawing at (for a quality setting). */
+    get quality() {
+        return { tier: this.tier.name, scale: this.governor.scale }
+    }
+
+    /** High above the floor. shift slides the picture right to leave room for words on the left. */
+    overview({ shift = 0, tags = true }: { shift?: number; tags?: boolean } = {}) {
+        if (this.controls.isLocked) this.controls.unlock()
+        this.mode = "overview"
+        this.flight = null
+        this.setFocus(null)
+        this.shiftWanted = shift
+        this.tagsOn = tags
+    }
+
+    /** Scrolling the landing page turns the camera around the floor (0 at the top, 1 at the end). */
+    setOrbit(fraction: number) {
+        this.orbit = THREE.MathUtils.clamp(fraction, 0, 1)
+    }
+
+    /** A wide shot of one interviewer at their table. */
+    frame(avatar: Avatar, shift = 0.18) {
+        if (this.mode === "fly" || this.mode === "seated") return
+        this.mode = "frame"
+        this.setFocus(avatar)
+        this.flight = null
+        this.shiftWanted = shift
+        this.tagsOn = false
+    }
+
+    /**
+     * Move the camera to this interviewer: to stand in front of them, or to sit down across the
+     * table. `shot` picks the camera move (default: a glide for visits, the saved arrival shot for
+     * sitting down).
+     */
+    flyTo(
+        avatar: Avatar,
+        { seat = false, fromEntrance = false, shot }: { seat?: boolean; fromEntrance?: boolean; seconds?: number; shot?: ShotKind } = {},
+    ) {
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        if (index < 0) return
+        if (this.controls.isLocked) this.controls.unlock()
+        const kind: ShotKind = shot ?? (seat && fromEntrance ? savedArrival() : "glide")
+        const to = seat ? this.seatPose(avatar) : this.metPose(avatar)
+        const plan = planShot(kind, {
+            from: { position: this.position.clone(), look: this.look.clone(), fov: this.fov },
+            to,
+            table: new THREE.Vector3(POD_X[index], 0.76, TABLE_Z),
+            face: () => this.headOf(avatar),
+        })
+        this.flight = { avatar, seat, shot: plan, start: this.clock.elapsedTime }
+        this.mode = "fly"
+        this.setFocus(avatar)
+        this.shiftWanted = 0
+        this.tagsOn = false
+        this.sky.frameMoonFor(seat)
+    }
+
+    /** Sit straight down at the table (no flight), e.g. when rejoining a call. */
+    sit(avatar: Avatar) {
+        this.mode = "seated"
+        this.setFocus(avatar)
+        this.flight = null
+        this.shiftWanted = 0
+        this.tagsOn = false
+        const pose = this.seatPose(avatar)
+        this.position.copy(pose.position)
+        this.look.copy(pose.look)
+        this.velocity.set(0, 0, 0)
+        this.lookVelocity.set(0, 0, 0)
+        this.fov = pose.fov
+        this.sky.frameMoonFor(true)
+    }
+
+    /** First person: walk around the floor with WASD and the mouse. */
+    walk() {
+        this.mode = "walk"
+        this.flight = null
+        this.setFocus(null)
+        this.shiftWanted = 0
+        this.tagsOn = true
+        this.camera.position.set(0, 1.65, 8.6)
+        this.camera.lookAt(0, 1.6, 0)
+        this.controls.lock()
+    }
+
+    interviewer(avatar: Avatar): Person | undefined {
+        return this.interviewers.get(avatar.id)
+    }
+
+    /** The interviewer you are sitting with starts or stops talking. */
+    setSpeaking(avatar: Avatar, speaking: boolean) {
+        const person = this.interviewers.get(avatar.id)
+        if (!person) return
+        person.voice = this.face
+        person.speaking = speaking
+        if (speaking) this.setThinking(avatar, false)
+        if (!speaking) this.face.stop()
+    }
+
+    /** You are answering: they listen, nodding now and then. */
+    setListening(avatar: Avatar, listening: boolean) {
+        const person = this.interviewers.get(avatar.id)
+        if (!person || this.host.listening === listening) return
+        this.host.listening = listening
+        this.host.nextNod = this.clock.elapsedTime + 2.5 + Math.random() * 2
+        person.setMood(listening ? "interested" : "focused")
+    }
+
+    /** They are working out what to say next: a thoughtful face, still looking at you. */
+    setThinking(avatar: Avatar, thinking: boolean) {
+        const person = this.interviewers.get(avatar.id)
+        if (!person || this.host.thinking === thinking) return
+        this.host.thinking = thinking
+        person.setMood(thinking ? "thinking" : "focused")
+    }
+
+    /** A nod: the interviewer heard your answer. */
+    acknowledge(avatar: Avatar) {
+        const person = this.interviewers.get(avatar.id)
+        if (!person) return
+        person.nod(0.13, 0.85)
+        this.setListening(avatar, false)
+    }
+
+    /** Set how the interviewer looks (warm, interested, thinking, concerned, amused...). */
+    react(avatar: Avatar, mood: Mood) {
+        this.interviewers.get(avatar.id)?.setMood(mood)
+    }
+
+    /**
+     * A panel interview: the other interviewers come over and sit either side of the lead, on
+     * chairs brought to the table. An empty list sends them back to their own tables.
+     */
+    seatPanel(lead: Avatar, others: Avatar[]) {
+        for (const member of this.panel) {
+            const index = AVATARS.findIndex((a) => a.id === member.id)
+            const person = this.interviewers.get(member.id)
+            if (!person) continue
+            person.position.set(POD_X[index], 0, SEAT_Z)
+            person.setHeading(0)
+            person.engaged = false
+            person.root.getObjectByName("panel-label")?.removeFromParent()
+        }
+        this.panelChairs?.removeFromParent()
+        this.panelChairs = null
+        this.panel = others.filter((o) => o.id !== lead.id).slice(0, 2)
+        const leadIndex = AVATARS.findIndex((a) => a.id === lead.id)
+        this.built.pods.forEach((pod, i) => {
+            const shared = i === leadIndex && this.panel.length > 0
+            pod.desk.visible = !shared
+            pod.laptop.group.position.set(shared ? 0.02 : 0.3, 0.76, TABLE_Z + (shared ? -0.2 : -0.26))
+            pod.laptop.group.rotation.y = Math.PI + (shared ? 0 : 0.45)
+        })
+        if (!this.panel.length) return
+        const x = POD_X[AVATARS.findIndex((a) => a.id === lead.id)]
+        this.panelChairs = new THREE.Group()
+        const fabric = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.95 })
+        const metal = new THREE.MeshStandardMaterial({ color: 0x8c8f94, roughness: 0.35, metalness: 0.8 })
+        this.panel.forEach((member, i) => {
+            const person = this.interviewers.get(member.id)
+            if (!person) return
+            // Around the table, either side of the lead, turned toward you.
+            const angle = (i === 0 ? -1 : 1) * 1.08
+            const px = x + Math.sin(angle) * -0.87
+            const pz = TABLE_Z + Math.cos(angle) * -0.87
+            const heading = Math.atan2(x - px, TABLE_Z + 0.55 - pz)
+            person.position.set(px, 0, pz)
+            person.setHeading(heading)
+            person.engaged = true
+            const seat = chair(fabric, metal)
+            seat.position.set(px - Math.sin(heading) * 0.16, 0, pz - Math.cos(heading) * 0.16)
+            seat.rotation.y = heading
+            this.panelChairs!.add(seat)
+        })
+        this.scene.add(this.panelChairs)
+    }
+
+    /** Shows the candidate's code or design sketch on the lead interviewer's laptop. */
+    showWork(avatar: Avatar, text: string, mode: "code" | "sketch") {
+        const laptop = this.laptopOf(avatar)
+        if (!laptop) return
+        const g = laptop.canvas.getContext("2d")!
+        const { width, height } = laptop.canvas
+        g.fillStyle = "#0f1217"
+        g.fillRect(0, 0, width, height)
+        if (mode === "sketch") {
+            drawDiagram(g, parseSketch(text), width, height)
+        } else {
+            g.font = "15px ui-monospace, Consolas, monospace"
+            g.textBaseline = "top"
+            text.split("\n")
+                .slice(0, 22)
+                .forEach((line, i) => {
+                    g.fillStyle = "#5b6472"
+                    g.fillText(String(i + 1).padStart(2, " "), 10, 12 + i * 17)
+                    g.fillStyle = /^\s*(def|function|class|return|const|let|for|if|while|select|from|where)\b/i.test(line) ? "#7fd8c9" : "#dfe6ee"
+                    g.fillText(line.slice(0, 64), 40, 12 + i * 17)
+                })
+        }
+        laptop.update()
+    }
+
+    /** The interviewer's laptop screen (for the coding round). */
+    laptopOf(avatar: Avatar) {
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        return this.built.pods[index]?.laptop ?? null
+    }
+
+    private setFocus(avatar: Avatar | null) {
+        const previous = this.focus
+        this.focus = avatar
+        if (previous && previous.id !== avatar?.id && !this.panel.some((p) => p.id === previous.id)) {
+            const person = this.interviewers.get(previous.id)
+            if (person) {
+                person.engaged = false
+                person.setMood("neutral")
+            }
+        }
+        if (avatar) {
+            const person = this.interviewers.get(avatar.id)
+            if (person) person.engaged = true
+        }
+        this.sky.setPeriod(avatar ? 1800 : 480)
+        if (!avatar) this.sky.frameMoonFor(false)
+        this.host.listening = false
+        this.host.thinking = false
+    }
+
+    private headOf(avatar: Avatar): THREE.Vector3 {
+        const person = this.interviewers.get(avatar.id)
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        const head = person?.headPosition() ?? new THREE.Vector3(POD_X[index], 1.22, SEAT_Z + 0.1)
+        head.y = THREE.MathUtils.clamp(head.y, 1.08, 1.42)
+        return head
+    }
+
+    private seatPose(avatar: Avatar): Pose {
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        // With a panel at the table, the view widens to take them all in.
+        const fov = this.panel.length ? 50 : SEATED_FOV
+        return { position: new THREE.Vector3(POD_X[index], SEATED_EYE, TABLE_Z + 0.98), look: this.headOf(avatar), fov }
+    }
+
+    private metPose(avatar: Avatar): Pose {
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        return { position: new THREE.Vector3(POD_X[index] + 0.2, 1.55, TABLE_Z + 1.7), look: this.headOf(avatar), fov: WIDE_FOV }
+    }
+
+    private framePose(avatar: Avatar): Pose {
+        const index = AVATARS.findIndex((a) => a.id === avatar.id)
+        const x = POD_X[index]
+        return { position: new THREE.Vector3(x + 2.1, 2.2, TABLE_Z + 4.4), look: new THREE.Vector3(x, 1.0, TABLE_Z - 0.3), fov: WIDE_FOV }
+    }
+
+    private overviewPose(t: number): Pose {
+        const a = 0.73 + Math.sin(t * 0.05) * 0.1 + this.pointer.x * 0.05 - this.orbit * 1.1
+        const radius = 28.5 - this.orbit * 6
+        return {
+            position: new THREE.Vector3(Math.sin(a) * radius, 14 - this.pointer.y * 0.8 - this.orbit * 4, Math.cos(a) * radius),
+            look: new THREE.Vector3(0, 0.9, -1.5),
+            fov: WIDE_FOV,
+        }
+    }
+
+    private onPointer = (event: PointerEvent) => {
+        this.pointer.set((event.clientX / innerWidth) * 2 - 1, (event.clientY / innerHeight) * 2 - 1)
+    }
+
+    private onKey = (event: KeyboardEvent) => {
+        if (!this.controls.isLocked) return
+        this.keys.add(event.code)
+        if (event.code === "KeyE" && this.near) this.handlers.onPick?.(this.near)
+    }
+
+    private onKeyUp = (event: KeyboardEvent) => this.keys.delete(event.code)
+
+    private resize() {
+        const { clientWidth: w, clientHeight: h } = this.hostElement
+        if (!w || !h) return
+        this.pixelRatio = Math.min(window.devicePixelRatio, this.tier.maxPixelRatio) * this.governor.scale
+        this.renderer.setPixelRatio(this.pixelRatio)
+        this.renderer.setSize(w, h, false)
+        this.labels.setSize(w, h)
+        this.post.setSize(w, h, this.pixelRatio)
+        this.camera.aspect = w / h
+        this.applyShift()
+    }
+
+    private applyShift() {
+        const { clientWidth: w, clientHeight: h } = this.hostElement
+        if (Math.abs(this.shiftNow) > 0.001) this.camera.setViewOffset(w, h, -w * this.shiftNow, 0, w, h)
+        else this.camera.clearViewOffset()
+        this.camera.updateProjectionMatrix()
+    }
+
+    private glideTo(pose: Pose, dt: number, smoothTime: number) {
+        smoothDamp(this.position, this.velocity, pose.position, smoothTime, dt)
+        smoothDamp(this.look, this.lookVelocity, pose.look, smoothTime * 0.7, dt)
+        this.fov += (pose.fov - this.fov) * (1 - Math.exp(-3 * dt))
+        this.roll *= Math.exp(-4 * dt)
+    }
+
+    private updateCamera(dt: number, t: number) {
+        this.post.motion = 0
+        if (this.mode === "fly" && this.flight) {
+            const f = this.flight
+            const k = Math.min(1, (t - f.start) / f.shot.duration)
+            const pose = f.shot.sample(k, t)
+            const previous = this.position.clone()
+            this.position.copy(pose.position)
+            this.velocity.copy(pose.position).sub(previous).divideScalar(Math.max(dt, 1e-3))
+            this.look.lerp(pose.look, k < 0.02 ? 1 : 1 - Math.exp(-10 * dt))
+            this.lookVelocity.set(0, 0, 0)
+            this.fov = pose.fov
+            this.roll += (pose.roll - this.roll) * (1 - Math.exp(-5 * dt))
+            this.post.motion = f.shot.blur * THREE.MathUtils.smoothstep(this.velocity.length(), 0.5, 6)
+            if (k >= 1) {
+                this.flight = null
+                this.mode = f.seat ? "seated" : "met"
+                this.velocity.set(0, 0, 0)
+                this.handlers.onArrive?.(f.avatar)
+            }
+        } else if (this.mode === "walk" && this.controls.isLocked) {
+            this.walkStep(dt, t)
+            this.position.copy(this.camera.position)
+            return
+        } else if (this.mode === "seated" && this.focus) {
+            // Sitting still: breathing, small shifts of the head, glancing a little with the mouse.
+            const pose = this.seatPose(this.focus)
+            pose.look.add(new THREE.Vector3(this.pointer.x * 0.32, -this.pointer.y * 0.16, 0))
+            pose.position.y += Math.sin(t * 1.35) * 0.004 + Math.sin(t * 0.31) * 0.006
+            pose.position.x += Math.sin(t * 0.23) * 0.012
+            this.glideTo(pose, dt, 0.45)
+        } else if (this.mode === "met" && this.focus) {
+            this.glideTo(this.metPose(this.focus), dt, 0.6)
+        } else if (this.mode === "frame" && this.focus) {
+            this.glideTo(this.framePose(this.focus), dt, 0.9)
+        } else {
+            this.glideTo(this.overviewPose(t), dt, 1.1)
+        }
+        this.camera.position.copy(this.position)
+        this.camera.up.set(0, 1, 0)
+        this.camera.lookAt(this.look)
+        if (Math.abs(this.roll) > 1e-4) this.camera.rotateZ(this.roll)
+        if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+            this.camera.fov = this.fov
+            this.camera.updateProjectionMatrix()
+        }
+    }
+
+    private walkStep(dt: number, t: number) {
+        const speed = (this.keys.has("ShiftLeft") ? 3.2 : 1.8) * dt
+        if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) this.controls.moveForward(speed)
+        if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) this.controls.moveForward(-speed)
+        if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) this.controls.moveRight(-speed)
+        if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) this.controls.moveRight(speed)
+        const p = this.camera.position
+        p.x = THREE.MathUtils.clamp(p.x, FLOOR.minX + 0.5, FLOOR.maxX - 0.4)
+        p.z = THREE.MathUtils.clamp(p.z, FLOOR.minZ + 0.5, FLOOR.maxZ - 0.3)
+        for (const o of this.obstacles) {
+            const dx = p.x - o.x
+            const dz = p.z - o.z
+            const d = Math.hypot(dx, dz)
+            const min = o.r + 0.25
+            if (d < min && d > 0.0001) {
+                p.x = o.x + (dx / d) * min
+                p.z = o.z + (dz / d) * min
+            }
+        }
+        p.y = 1.62 + Math.sin(t * 7) * 0.012 * (this.keys.size ? 1 : 0)
+        let near: Avatar | null = null
+        AVATARS.forEach((avatar) => {
+            const person = this.interviewers.get(avatar.id)
+            if (person && person.position.distanceTo(new THREE.Vector3(p.x, 0, p.z)) < 2.8) near = avatar
+        })
+        if (near !== this.near) {
+            this.near = near
+            this.handlers.onWalkChange?.(true, near)
+        }
+    }
+
+    /** Sharp, close shadows at the table you are at; the whole floor otherwise. */
+    private updateShadows() {
+        const close = this.focus && (this.mode === "seated" || this.mode === "met" || this.mode === "frame" || (this.mode === "fly" && this.flight?.seat))
+        const index = close && this.focus ? AVATARS.findIndex((a) => a.id === this.focus!.id) : -1
+        const sun = this.built.lights.sun
+        const s = sun.shadow.camera
+        const size = index >= 0 ? 3.4 : 16
+        if (s.right !== size) {
+            s.left = -size
+            s.right = size
+            s.top = index >= 0 ? size : 14
+            s.bottom = index >= 0 ? -size : -14
+            s.updateProjectionMatrix()
+            sun.shadow.radius = index >= 0 ? 6 : 4
+        }
+        sun.target.position.set(index >= 0 ? POD_X[index] : 0, 0, index >= 0 ? TABLE_Z : 0)
+        sun.target.updateMatrixWorld()
+        // Shadow maps nobody can see are not redrawn.
+        sun.shadow.autoUpdate = this.sky.daylight > 0.01
+        this.heroLamp.shadow.autoUpdate = index >= 0
+        // The hero lamp takes over from that table's own pendant.
+        const lamps = this.built.lights.lamps
+        if (index !== this.heroPod) this.heroPod = index
+        if (index >= 0) {
+            const pod = this.built.pods[index]
+            this.heroLamp.position.set(pod.x, 2.32, TABLE_Z)
+            this.heroLamp.target.position.set(pod.x, 0, TABLE_Z)
+            this.heroLamp.target.updateMatrixWorld()
+            this.heroLamp.intensity = lamps[index].intensity
+            lamps[index].intensity = 0
+            // The key light sits above and beside your chair, aimed at their face.
+            this.keyLight.position.set(pod.x + 0.7, 1.95, TABLE_Z + 1.15)
+            this.keyLight.target.position.set(pod.x, 1.15, INTERVIEWER_Z)
+            this.keyLight.target.updateMatrixWorld()
+            this.keyLight.angle = this.panel.length ? 1.05 : 0.75
+            this.keyLight.intensity = 1.6 + (1 - this.sky.daylight) * 2.2
+        } else {
+            this.heroLamp.intensity = 0
+            this.keyLight.intensity = 0
+        }
+    }
+
+    /** What the interviewer you are with does while you talk, while they think, and in between. */
+    private updateHost(t: number) {
+        if (!this.focus) return
+        const person = this.interviewers.get(this.focus.id)
+        if (!person) return
+        const h = this.host
+        if (h.listening && t > h.nextNod && !person.speaking) {
+            person.nod(0.045 + Math.random() * 0.04, 0.55 + Math.random() * 0.2)
+            h.nextNod = t + 3.2 + Math.random() * 4.5
+        }
+    }
+
+    private loop = () => {
+        if (this.disposed) return
+        this.frameId = requestAnimationFrame(this.loop)
+        const raw = this.clock.getDelta()
+        const dt = Math.min(0.05, raw)
+        if (document.hidden) return
+        const t = this.clock.elapsedTime
+        this.governor.sample(raw)
+        this.built.tick(t)
+        this.sky.update(dt, t, this.camera)
+        this.renderer.toneMappingExposure = 1.05 + (1 - this.sky.daylight) * 0.4
+        this.crowd?.update(dt, t)
+        const close = this.mode === "frame" || this.mode === "fly" || this.mode === "met" || this.mode === "seated"
+        this.updateHost(t)
+        this.interviewers.forEach((person, id) => {
+            const atTable = close && (this.focus?.id === id || this.panel.some((p) => p.id === id))
+            // Everyone at your table looks at you.
+            person.lookAt = atTable ? this.camera.position : null
+            person.update(dt, t)
+        })
+        const showTags = this.tagsOn && (this.mode === "overview" || this.mode === "walk")
+        this.tags.forEach((tag) => (tag.visible = showTags))
+        this.updateCamera(dt, t)
+        this.updateShadows()
+        const shift = this.mode === "overview" || this.mode === "frame" ? this.shiftWanted : 0
+        if (Math.abs(shift - this.shiftNow) > 0.0005) {
+            this.shiftNow += (shift - this.shiftNow) * (1 - Math.exp(-3 * dt))
+            this.applyShift()
+        }
+        // Keep the person you are talking to in focus; the room behind softens.
+        const focusing = this.focus && (this.mode === "seated" || this.mode === "met" || (this.mode === "fly" && this.flight && t - this.flight.start > this.flight.shot.duration * 0.9))
+        this.post.focus = focusing && this.focus ? this.camera.position.distanceTo(this.headOf(this.focus)) : null
+        this.post.render(dt, t, this.sky.sunDirection, this.sky.daylight)
+        this.labels.render(this.scene, this.camera)
+    }
+
+    dispose() {
+        this.disposed = true
+        cancelAnimationFrame(this.frameId)
+        this.observer.disconnect()
+        window.removeEventListener("pointermove", this.onPointer)
+        window.removeEventListener("keydown", this.onKey)
+        window.removeEventListener("keyup", this.onKeyUp)
+        this.controls.dispose()
+        this.post.dispose()
+        this.envTarget?.dispose()
+        this.renderer.dispose()
+        this.renderer.domElement.remove()
+        this.labels.domElement.remove()
+    }
+}
