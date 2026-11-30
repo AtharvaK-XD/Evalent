@@ -38,8 +38,6 @@ export interface Pose {
 export interface Shot {
     kind: ShotKind
     duration: number
-    /** Camera motion blur while moving. */
-    blur: number
     sample(k: number, time: number): Pose & { roll: number }
 }
 
@@ -80,15 +78,14 @@ function pathShot(
     duration: number,
     look: (k: number, at: THREE.Vector3, ahead: THREE.Vector3) => THREE.Vector3,
     fov: (k: number) => number,
-    options: { blur?: number; bank?: number; float?: number; bob?: number; accel?: number } = {},
+    options: { bank?: number; float?: number; bob?: number; accel?: number } = {},
 ): Shot {
     const curve = new THREE.CatmullRomCurve3(points, false, "centripetal", 0.5)
     const length = curve.getLength()
-    const { blur = 1, bank = 1, float = 0.012, bob = 0, accel = 0.22 } = options
+    const { bank = 1, float = 0.012, bob = 0, accel = 0.22 } = options
     return {
         kind,
         duration,
-        blur,
         sample(k, time) {
             const u = travel(THREE.MathUtils.clamp(k, 0, 1), accel)
             const position = curve.getPointAt(u)
@@ -133,7 +130,7 @@ export function planShot(kind: ShotKind, c: Context): Shot {
             8.5,
             (k, _at, ahead) => (k < 0.45 ? floor.clone().lerp(ahead, smooth(0.25, 0.45, k) * 0.3) : lookBlend(k, 0.45, 0.85, floor.clone().lerp(ahead, 0.3))),
             (k) => THREE.MathUtils.lerp(46, to.fov, smooth(0.55, 1, k)),
-            { blur: 1, bank: 1.2, float: 0.02, accel: 0.18 },
+            { bank: 1.2, float: 0.02, accel: 0.18 },
         )
     }
     if (kind === "orbit") {
@@ -151,7 +148,7 @@ export function planShot(kind: ShotKind, c: Context): Shot {
             7.5,
             (k, _at, ahead) => lookBlend(k, 0.15, 0.4, ahead.clone().lerp(table.clone().setY(0.9), 0.6)),
             (k) => THREE.MathUtils.lerp(from.fov, to.fov, smooth(0.6, 1, k)),
-            { blur: 0.8, bank: 0.6, float: 0.012 },
+            { bank: 0.6, float: 0.012 },
         )
     }
     if (kind === "crane") {
@@ -170,7 +167,7 @@ export function planShot(kind: ShotKind, c: Context): Shot {
             7,
             (k) => (k < 0.3 ? below.clone() : lookBlend(k, 0.35, 0.8, below)),
             (k) => THREE.MathUtils.lerp(48, to.fov, smooth(0.5, 1, k)),
-            { blur: 0.7, bank: 0.2, float: 0.008 },
+            { bank: 0.2, float: 0.008 },
         )
     }
     if (kind === "walk") {
@@ -196,7 +193,7 @@ export function planShot(kind: ShotKind, c: Context): Shot {
                 return along.lerp(c.face(), smooth(0.55, 0.85, k))
             },
             () => to.fov + 4,
-            { blur: 0.25, bank: 0, float: 0, bob: 0.022, accel: 0.08 },
+            { bank: 0, float: 0, bob: 0.022, accel: 0.08 },
         )
     }
     // glide
@@ -209,6 +206,6 @@ export function planShot(kind: ShotKind, c: Context): Shot {
         THREE.MathUtils.clamp(far / 7, 3.2, 5),
         (k) => from.look.clone().lerp(c.face(), smooth(0, 0.75, k)),
         (k) => THREE.MathUtils.lerp(from.fov, to.fov, smooth(0.3, 1, k)),
-        { blur: 0.9, bank: 0.8, float: 0.01 },
+        { bank: 0.8, float: 0.01 },
     )
 }

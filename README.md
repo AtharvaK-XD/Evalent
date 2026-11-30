@@ -43,7 +43,7 @@ sofas.
 - **Setup and waiting room:** the camera crosses the floor to frame whoever you pick. Setup also
   picks how you arrive (`web/src/world/shots.ts`): a drone from space in over the floor's open
   edge, an orbit round the table, a crane down from above, or a walk in on foot. Drone shots bank
-  into turns, change lens as they arrive and blur with motion; the walk bobs with each step.
+  into turns and change lens as they arrive; the walk bobs with each step.
 - **At the table:** the interview happens in the chair across from them. Everyone at your table
   keeps facing you the whole time (with small eye movements), blinks naturally, nods while you talk,
   looks thoughtful while preparing a reply, and gestures as they speak. Their face
@@ -56,8 +56,8 @@ sofas.
 - **Light and lens:** physically based materials with light scattering in skin, sheen on cloth
   and hair (`world/materials.ts`); an orbital day and night where the sun sweeps shadows across
   the floor and, in Earth's shadow, the pendant lamps take over (`world/sky.ts`); and a camera
-  pipeline (`world/post.ts`) with ambient occlusion, depth of field on the person you face,
-  motion blur, bloom, filmic tone mapping, vignette, grain and sun flare.
+  pipeline (`world/post.ts`) with ambient occlusion, bloom, filmic tone mapping, vignette, grain
+  and sun flare. The picture is kept sharp throughout: no depth of field or motion blur.
 - **Space:** ESO's Milky Way panorama (ESO/S. Brunier, CC BY 4.0), a moon with NASA-derived colour
   and height maps (via the three.js examples) lit by the sun, a procedural Earth (continents,
   oceans that catch the sun, clouds, atmosphere, city lights at night), and shooting stars. During

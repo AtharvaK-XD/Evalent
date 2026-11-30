@@ -373,7 +373,7 @@ export class World {
     setScreen(avatar: Avatar | null, lines: ScreenLines | null) {
         const index = avatar ? AVATARS.findIndex((a) => a.id === avatar.id) : -1
         if (index < 0 || !lines) return this.screen.show(null)
-        // On a stand beside them, level with their face so it stays in focus, turned toward your chair.
+        // On a stand beside them, level with their face, turned toward your chair.
         this.screen.group.position.set(POD_X[index] + 0.74, WallScreen.HEIGHT, INTERVIEWER_Z + 0.12)
         this.screen.group.rotation.set(0, -0.5, 0)
         this.screen.show(lines)
@@ -675,7 +675,6 @@ export class World {
     }
 
     private updateCamera(dt: number, t: number) {
-        this.post.motion = 0
         if (this.mode === "fly" && this.flight) {
             const f = this.flight
             const k = Math.min(1, (t - f.start) / f.shot.duration)
@@ -687,7 +686,6 @@ export class World {
             this.lookVelocity.set(0, 0, 0)
             this.fov = pose.fov
             this.roll += (pose.roll - this.roll) * (1 - Math.exp(-5 * dt))
-            this.post.motion = f.shot.blur * THREE.MathUtils.smoothstep(this.velocity.length(), 0.5, 6)
             if (k >= 1) {
                 this.flight = null
                 this.mode = f.seat ? "seated" : "met"
@@ -874,9 +872,6 @@ export class World {
             this.shiftNow += (shift - this.shiftNow) * (1 - Math.exp(-3 * dt))
             this.applyShift()
         }
-        // Keep the person you are talking to in focus; the room behind softens.
-        const focusing = this.focus && (this.mode === "seated" || this.mode === "met" || (this.mode === "fly" && this.flight && t - this.flight.start > this.flight.shot.duration * 0.9))
-        this.post.focus = focusing && this.focus ? this.camera.position.distanceTo(this.headOf(this.focus)) : null
         this.post.render(dt, t, this.sky.sunDirection, this.sky.daylight)
         this.labels.render(this.scene, this.camera)
         if (++this.labelFrame % 4 === 0) this.declutter()

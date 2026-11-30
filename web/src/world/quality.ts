@@ -14,16 +14,14 @@ export interface Tier {
     maxPixelRatio: number
     msaa: number
     ao: boolean
-    dof: boolean
-    motionBlur: boolean
     bloom: boolean
     shadowSize: number
 }
 
 const TIERS: Record<TierName, Tier> = {
-    low: { name: "low", maxPixelRatio: 1, msaa: 2, ao: false, dof: false, motionBlur: false, bloom: true, shadowSize: 1024 },
-    medium: { name: "medium", maxPixelRatio: 1.5, msaa: 4, ao: false, dof: true, motionBlur: true, bloom: true, shadowSize: 2048 },
-    high: { name: "high", maxPixelRatio: 2, msaa: 4, ao: true, dof: true, motionBlur: true, bloom: true, shadowSize: 2048 },
+    low: { name: "low", maxPixelRatio: 1, msaa: 2, ao: false, bloom: true, shadowSize: 1024 },
+    medium: { name: "medium", maxPixelRatio: 1.5, msaa: 4, ao: false, bloom: true, shadowSize: 2048 },
+    high: { name: "high", maxPixelRatio: 2, msaa: 4, ao: true, bloom: true, shadowSize: 2048 },
 }
 
 const KEY = "evalent-quality"
@@ -84,8 +82,6 @@ export class Governor {
                 this.scale = Math.max(0.6, this.scale * 0.85)
                 this.apply(this.scale)
             } else if (this.tier.ao) this.tier.ao = false
-            else if (this.tier.dof) this.tier.dof = false
-            else if (this.tier.motionBlur) this.tier.motionBlur = false
         } else if (this.fastFor > 5 && this.scale < 1) {
             this.fastFor = 0
             this.scale = Math.min(1, this.scale * 1.1)

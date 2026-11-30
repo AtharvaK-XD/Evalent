@@ -927,7 +927,6 @@ fieldset.field {
     padding: 6px 12px;
     border-radius: 8px;
     background: rgb(0 0 0 / 0.55);
-    backdrop-filter: blur(8px);
     font-size: 14px;
 }
 
@@ -1566,7 +1565,6 @@ fieldset.field {
     place-items: center;
     padding: 24px;
     background: rgb(8 8 9 / 0.86);
-    backdrop-filter: blur(6px);
 }
 
 .away > div {
@@ -1662,7 +1660,6 @@ fieldset.field {
     position: relative;
     z-index: 5;
     background: linear-gradient(to bottom, rgb(4 6 10 / 0.85), rgb(4 6 10 / 0.35));
-    backdrop-filter: blur(10px);
 }
 
 /* Panels float: translucent glass with a soft edge light. */
@@ -1673,7 +1670,6 @@ fieldset.field {
 .form,
 .report-panel {
     background: var(--glass);
-    backdrop-filter: blur(14px) saturate(1.2);
     border: 1px solid var(--rule);
     border-radius: 10px;
     box-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.04);
@@ -1729,12 +1725,10 @@ fieldset.field {
     from {
         opacity: 0;
         transform: translate3d(0, 28px, 0) scale(0.985);
-        filter: blur(4px);
     }
     to {
         opacity: 1;
         transform: none;
-        filter: none;
     }
 }
 
@@ -1792,7 +1786,6 @@ fieldset.field {
     border: 1px solid rgb(85 214 194 / 0.45);
     border-radius: 999px;
     background: rgb(5 12 16 / 0.72);
-    backdrop-filter: blur(6px);
     color: var(--ink);
     text-align: center;
     cursor: pointer;
@@ -1853,7 +1846,6 @@ fieldset.field {
     padding: 22px 24px;
     border-radius: 12px;
     background: linear-gradient(135deg, rgb(4 8 12 / 0.78), rgb(4 8 12 / 0.45));
-    backdrop-filter: blur(8px);
     border: 1px solid var(--rule);
 }
 
@@ -1896,7 +1888,6 @@ fieldset.field {
     padding: 6px;
     border-radius: 14px;
     background: rgb(4 8 12 / 0.7);
-    backdrop-filter: blur(10px);
     border: 1px solid var(--rule);
 }
 
@@ -1931,7 +1922,6 @@ fieldset.field {
     padding: 24px 26px;
     border-radius: 12px;
     background: rgb(4 8 12 / 0.78);
-    backdrop-filter: blur(12px);
     border: 1px solid rgb(85 214 194 / 0.3);
     opacity: 0;
     transform: translateY(16px);
@@ -2486,7 +2476,6 @@ body {
     z-index: 20;
     background: none;
     border: 0;
-    backdrop-filter: none;
     pointer-events: none;
 }
 
@@ -2781,7 +2770,6 @@ body {
     border: 0;
     border-radius: 0;
     background: none;
-    backdrop-filter: none;
     color: #fff;
     text-align: center;
     cursor: pointer;
@@ -2931,7 +2919,6 @@ body {
     background: none;
     border: 0;
     box-shadow: none;
-    backdrop-filter: none;
     padding-left: 0;
     padding-right: 0;
 }
@@ -3309,7 +3296,6 @@ body {
     justify-items: center;
     text-align: center;
     background: radial-gradient(ellipse at center, rgb(2 4 10 / 0.75), rgb(2 4 10 / 0.92));
-    backdrop-filter: blur(4px);
     padding: 24px;
 }
 
