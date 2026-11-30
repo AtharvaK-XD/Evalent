@@ -3661,3 +3661,19 @@ body {
     margin-left: 0;
     margin-bottom: 4px;
 }
+
+/* A name or chat line in the room steps out of the way of the page's words (see World.declutter). */
+.world-labels > * {
+    transition:
+        opacity 0.25s ease,
+        visibility 0s;
+}
+
+.world-labels > .covered {
+    opacity: 0 !important;
+    visibility: hidden;
+    pointer-events: none !important;
+    transition:
+        opacity 0.25s ease,
+        visibility 0s 0.25s;
+}

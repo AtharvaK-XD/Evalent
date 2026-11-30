@@ -77,7 +77,7 @@ export default function Landing() {
             <main>
                 <section className="hero-space">
                     {!chosen && !walking && (
-                        <div className="hero-words">
+                        <div className="hero-words" data-keep-clear>
                             <h1 className="float">
                                 Say it out loud <em>before it counts.</em>
                             </h1>
@@ -99,7 +99,7 @@ export default function Landing() {
                     )}
 
                     {!chosen && !walking && (
-                        <nav className="cast" aria-label="Interviewers">
+                        <nav className="cast" aria-label="Interviewers" data-keep-clear>
                             {AVATARS.map((avatar, i) => (
                                 <button key={avatar.id} type="button" className={`float d${i % 4}`} onClick={() => visit(avatar)}>
                                     <strong>{avatar.name}</strong>
@@ -128,7 +128,7 @@ export default function Landing() {
                     {walking && <span className="crosshair" aria-hidden="true" />}
 
                     {chosen && (
-                        <div className={`meet ${arrived ? "in" : ""}`} aria-live="polite">
+                        <div className={`meet ${arrived ? "in" : ""}`} aria-live="polite" data-keep-clear>
                             <p className="who-title">{chosen.title}</p>
                             <h2>{chosen.name}</h2>
                             <p>{chosen.style}</p>
@@ -146,7 +146,7 @@ export default function Landing() {
 
                 {!chosen && !walking && (
                     <>
-                        <section className="words" id="how">
+                        <section className="words" id="how" data-keep-clear>
                             <h2 className="float">How the call works</h2>
                             <dl className="rules">
                                 {RULES.map(([rule, detail], i) => (
@@ -158,7 +158,7 @@ export default function Landing() {
                             </dl>
                         </section>
 
-                        <section className="words">
+                        <section className="words" data-keep-clear>
                             <h2 className="float">Things you might be asked</h2>
                             <p className="note float d1">
                                 Most questions come from a bank written for your role and level. A few are about you: how
@@ -173,7 +173,7 @@ export default function Landing() {
                             </ul>
                         </section>
 
-                        <section className="words">
+                        <section className="words" data-keep-clear>
                             <h2 className="float">Your camera and your voice</h2>
                             <p className="note float d2">
                                 Your camera shows you to yourself, the way a video call does. It is not recorded and
@@ -183,7 +183,7 @@ export default function Landing() {
                             </p>
                         </section>
 
-                        <section className="words last">
+                        <section className="words last" data-keep-clear>
                             <p className="float">Fifteen minutes is enough for a first go.</p>
                             <Link to="/setup" className="link-strong float d1">
                                 Set up an interview

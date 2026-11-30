@@ -52,6 +52,9 @@ export interface Handlers {
     onWalkChange?: (walking: boolean, near: Avatar | null) => void
 }
 
+/** Page text that floating names and chat lines in the room must not be drawn over. */
+const KEEP_CLEAR = "[data-keep-clear] > *, .masthead .wrap > *, .page-foot .wrap > *"
+
 type Mode = "overview" | "frame" | "fly" | "met" | "seated" | "walk"
 
 interface Pose {
@@ -85,6 +88,7 @@ function smoothDamp(current: THREE.Vector3, velocity: THREE.Vector3, target: THR
 export class World {
     private renderer: THREE.WebGLRenderer
     private labels = new CSS2DRenderer()
+    private labelFrame = 0
     private post: Post
     private tier: Tier
     private governor: Governor
@@ -692,6 +696,25 @@ export class World {
         }
     }
 
+    /** Fades out any floating name or chat line that would sit on top of the page's own words. */
+    private declutter() {
+        const words = Array.from(document.querySelectorAll(KEEP_CLEAR), (e) => e.getBoundingClientRect())
+        for (const label of this.labels.domElement.children) {
+            const box = label.getBoundingClientRect()
+            const covered =
+                box.width > 0 &&
+                words.some(
+                    (w) =>
+                        w.width > 0 &&
+                        box.left < w.right + 8 &&
+                        box.right > w.left - 8 &&
+                        box.top < w.bottom + 6 &&
+                        box.bottom > w.top - 6,
+                )
+            label.classList.toggle("covered", covered)
+        }
+    }
+
     private loop = () => {
         if (this.disposed) return
         this.frameId = requestAnimationFrame(this.loop)
@@ -726,6 +749,7 @@ export class World {
         this.post.focus = focusing && this.focus ? this.camera.position.distanceTo(this.headOf(this.focus)) : null
         this.post.render(dt, t, this.sky.sunDirection, this.sky.daylight)
         this.labels.render(this.scene, this.camera)
+        if (++this.labelFrame % 4 === 0) this.declutter()
     }
 
     dispose() {
