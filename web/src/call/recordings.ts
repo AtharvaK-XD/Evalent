@@ -70,6 +70,11 @@ export async function deleteRecordings(interviewId: string) {
     await Promise.all(found.map((r) => run("readwrite", (store) => store.delete(r.key))))
 }
 
+/** Removes every recording kept in this browser. */
+export async function deleteRecordingsEverywhere() {
+    await run("readwrite", (store) => store.clear())
+}
+
 /** Records the microphone while you answer. One recorder, restarted for each answer. */
 export class AnswerRecorder {
     private recorder: MediaRecorder | null = null

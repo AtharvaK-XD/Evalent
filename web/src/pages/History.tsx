@@ -1,7 +1,8 @@
 import * as React from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { avatarById } from "../call/avatars"
-import { listInterviews, type Interview } from "../lib/api"
+import { deleteRecordingsEverywhere } from "../call/recordings"
+import { deleteMyData, listInterviews, type Interview } from "../lib/api"
 import { useStageEffect } from "../world/Stage"
 import { ProgressLine } from "./ProgressLine"
 import { errorMessage, isSignedOut, LEVEL_LABELS, Loading, Masthead, Notice, PageFoot, TYPE_LABELS, useRequireSignIn } from "../ui"
@@ -17,6 +18,8 @@ export default function History() {
     const { ready, problem } = useRequireSignIn()
     const [interviews, setInterviews] = React.useState<Interview[] | null>(null)
     const [error, setError] = React.useState<string | null>(null)
+    const [confirming, setConfirming] = React.useState(false)
+    const [deleted, setDeleted] = React.useState<string | null>(null)
     useStageEffect((w) => w.overview({ shift: 0, tags: false }), [])
 
     React.useEffect(() => {
@@ -40,9 +43,14 @@ export default function History() {
                     <div>
                         <h1>Your interviews</h1>
                     </div>
-                    <Link to="/admin" className="textlink">
-                        Model costs and speed
-                    </Link>
+                    <div className="row-links">
+                        <Link to="/practice" className="textlink">
+                            Practice and readiness
+                        </Link>
+                        <Link to="/admin" className="textlink">
+                            Model costs and speed
+                        </Link>
+                    </div>
                 </div>
                 {error && <Notice kind="error">{error}</Notice>}
                 {!interviews && !error && <p className="eyebrow">Loading…</p>}
@@ -100,6 +108,39 @@ export default function History() {
                             ))}
                         </tbody>
                     </table>
+                )}
+                {deleted && <Notice>{deleted}</Notice>}
+                {!!interviews?.length && (
+                    <section className="your-data">
+                        <h2 className="section-title">Your data</h2>
+                        <p className="hint">
+                            Delete every interview, answer, report and question you wrote, and the recordings kept in this browser. This cannot be
+                            undone.
+                        </p>
+                        <button
+                            type="button"
+                            className={confirming ? "link-strong danger" : "textlink"}
+                            onClick={async () => {
+                                if (!confirming) {
+                                    setConfirming(true)
+                                    window.setTimeout(() => setConfirming(false), 5000)
+                                    return
+                                }
+                                try {
+                                    const result = await deleteMyData()
+                                    await deleteRecordingsEverywhere().catch(() => {})
+                                    setInterviews([])
+                                    setDeleted(`Deleted ${result.deleted_interviews} interview${result.deleted_interviews === 1 ? "" : "s"} and everything in them.`)
+                                } catch (reason) {
+                                    setError(errorMessage(reason))
+                                } finally {
+                                    setConfirming(false)
+                                }
+                            }}
+                        >
+                            {confirming ? "Yes, delete everything permanently" : "Delete all my data"}
+                        </button>
+                    </section>
                 )}
             </main>
             <PageFoot />

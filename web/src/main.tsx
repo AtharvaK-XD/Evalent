@@ -16,6 +16,7 @@ import { Loading } from "./ui"
 const Interview = lazy(() => import("./pages/Interview"))
 const ReportPage = lazy(() => import("./pages/Report"))
 const Admin = lazy(() => import("./pages/Admin"))
+const Practice = lazy(() => import("./pages/Practice"))
 import Setup from "./pages/Setup"
 import SignIn from "./pages/SignIn"
 
@@ -31,6 +32,14 @@ container.evalentRoot.render(
                 <Route path="/login" element={<SignIn />} />
                 <Route path="/setup" element={<Setup />} />
                 <Route path="/history" element={<History />} />
+                <Route
+                    path="/practice"
+                    element={
+                        <Suspense fallback={<Loading />}>
+                            <Practice />
+                        </Suspense>
+                    }
+                />
                 <Route
                     path="/admin"
                     element={

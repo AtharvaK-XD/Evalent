@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     assess_model: str = "claude-haiku-5-5"
     # Who may open the admin page (comma-separated emails). Anyone in the local demo.
     admin_emails: str = ""
+    # Interviews one person may create in a day (UTC), to cap model costs.
+    daily_interview_limit: int = 20
 
     # Photoreal talking avatar (Simli) and the interviewer's voice (ElevenLabs).
     # The avatar needs both: Simli lip-syncs to audio that ElevenLabs produces.

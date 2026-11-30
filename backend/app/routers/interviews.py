@@ -10,6 +10,7 @@ from app.auth import CurrentUser, get_current_user
 from app.schemas import (
     AnswerIn,
     CreateInterviewIn,
+    HintOut,
     InterviewDetailOut,
     InterviewerIn,
     InterviewOut,
@@ -96,6 +97,9 @@ async def create_interview(
         body.interviewer,
         (body.resume or "").strip() or None,
         list(body.panel),
+        options={"style": body.style.value, "project": (body.project or "").strip() or None},
+        custom_questions=list(body.custom_questions),
+        question_slugs=list(body.question_slugs),
     )
     return InterviewOut.of(interview)
 
@@ -116,7 +120,8 @@ async def get_interview(
     service: InterviewService = Depends(get_service),
 ) -> InterviewDetailOut:
     interview, messages = await service.detail(str(interview_id), user.id)
-    return InterviewDetailOut.with_messages(interview, messages)
+    current = await service.current_question(interview)
+    return InterviewDetailOut.with_messages(interview, messages, current)
 
 
 @router.post("/{interview_id}/start")
@@ -184,12 +189,18 @@ async def change_interviewer(
 @router.get("/{interview_id}/report")
 async def get_report(
     interview_id: UUID,
+    request: Request,
     user: CurrentUser = Depends(get_current_user),
     service: InterviewService = Depends(get_service),
 ) -> ReportOut:
     """Written the first time it is asked for (this can take a little while), then kept."""
     report = await service.report(str(interview_id), user.id)
-    return ReportOut.of(report, await service.delivery(str(interview_id), user.id))
+    interview = await service.get(str(interview_id), user.id)
+    gaps = None
+    if interview.resume and interview.job_description:
+        gaps = await request.app.state.practice.gaps(interview.resume, interview.job_description)
+    delivery = await service.delivery(str(interview_id), user.id)
+    return ReportOut.of(report, delivery, interview, gaps)
 
 
 @router.post("/{interview_id}/retry-weak", status_code=201)
@@ -200,3 +211,13 @@ async def retry_weak(
 ) -> InterviewOut:
     """A short new interview with the questions this one went worst on."""
     return InterviewOut.of(await service.retry_weak(str(interview_id), user.id))
+
+
+@router.post("/{interview_id}/hint")
+async def hint(
+    interview_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    service: InterviewService = Depends(get_service),
+) -> HintOut:
+    """A nudge on the current question. Hints used are noted in the feedback."""
+    return HintOut(**await service.hint(str(interview_id), user.id))

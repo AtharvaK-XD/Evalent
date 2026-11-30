@@ -25,7 +25,8 @@ import { Crowd, Person, type PersonSpec } from "./people"
 import { Post } from "./post"
 import { chooseTier, Governor, type Tier } from "./quality"
 import { planShot, savedArrival, type Shot, type ShotKind } from "./shots"
-import { Sky } from "./sky"
+import { WallScreen } from "./extras"
+import { Sky, type Lighting } from "./sky"
 
 const CROWD: PersonSpec[] = [
     { body: "Business_Female_02", gender: "f" },
@@ -55,7 +56,15 @@ export interface Handlers {
 /** Page text that floating names and chat lines in the room must not be drawn over. */
 const KEEP_CLEAR = "[data-keep-clear] > *, .masthead .wrap > *, .page-foot .wrap > *"
 
-type Mode = "overview" | "frame" | "fly" | "met" | "seated" | "walk"
+type Mode = "overview" | "frame" | "fly" | "met" | "seated" | "walk" | "photo" | "farewell"
+
+/** What the glass screen behind the interviewer shows during a call. */
+export interface ScreenLines {
+    title: string
+    detail: string
+    time: string
+    low: boolean
+}
 
 interface Pose {
     position: THREE.Vector3
@@ -132,6 +141,11 @@ export class World {
     /** Panelists sitting with the lead interviewer, and the chairs brought for them. */
     private panel: Avatar[] = []
     private panelChairs: THREE.Group | null = null
+    /** The glass screen behind the interviewer: the question and the time left. */
+    private screen = new WallScreen()
+    /** Photo mode: the camera orbits what you were looking at; drag to turn, wheel to move in. */
+    private photo = { target: new THREE.Vector3(), yaw: 0, pitch: 0.2, distance: 6, dragging: false, x: 0, y: 0, before: "overview" as Mode }
+    private farewellFrom = 0
     /** Mouth movement for whoever is speaking in the interview. */
     readonly face = new FaceDriver()
     readonly ready: Promise<void>
@@ -170,6 +184,7 @@ export class World {
         this.heroLamp.shadow.camera.far = 4
         this.scene.add(this.heroLamp, this.heroLamp.target)
         this.scene.add(this.keyLight, this.keyLight.target)
+        this.scene.add(this.screen.group)
 
         this.camera.position.copy(this.position)
         this.camera.lookAt(this.look)
@@ -185,6 +200,9 @@ export class World {
         window.addEventListener("pointermove", this.onPointer)
         window.addEventListener("keydown", this.onKey)
         window.addEventListener("keyup", this.onKeyUp)
+        window.addEventListener("pointerdown", this.onPhotoDown)
+        window.addEventListener("pointerup", this.onPhotoUp)
+        window.addEventListener("wheel", this.onPhotoWheel, { passive: true })
         this.resize()
         this.ready = this.populate()
         this.loop()
@@ -344,6 +362,77 @@ export class World {
         this.camera.position.set(0, 1.65, 8.6)
         this.camera.lookAt(0, 1.6, 0)
         this.controls.lock()
+    }
+
+    /** Hold the light at a time of day, or let the station's orbit run. */
+    setLighting(kind: Lighting) {
+        this.sky.setLighting(kind)
+    }
+
+    /** The glass screen behind this interviewer shows these lines (null hides it). */
+    setScreen(avatar: Avatar | null, lines: ScreenLines | null) {
+        const index = avatar ? AVATARS.findIndex((a) => a.id === avatar.id) : -1
+        if (index < 0 || !lines) return this.screen.show(null)
+        // On a stand beside them, level with their face so it stays in focus, turned toward your chair.
+        this.screen.group.position.set(POD_X[index] + 0.74, WallScreen.HEIGHT, INTERVIEWER_Z + 0.12)
+        this.screen.group.rotation.set(0, -0.5, 0)
+        this.screen.show(lines)
+    }
+
+    /** The interviewer greets you as you sit down: a smile and a nod. */
+    greet(avatar: Avatar) {
+        const person = this.interviewers.get(avatar.id)
+        if (!person) return
+        person.setMood("warm")
+        person.nod(0.12, 0.9)
+        window.setTimeout(() => person.setMood("focused"), 2600)
+    }
+
+    /**
+     * The end of an interview: a warm goodbye, then the camera rises from the table and pulls
+     * back until the floor is a lit room floating over Earth.
+     */
+    farewell(avatar: Avatar) {
+        const person = this.interviewers.get(avatar.id)
+        person?.setMood("warm")
+        person?.nod(0.1, 0.8)
+        this.screen.show(null)
+        this.mode = "farewell"
+        this.flight = null
+        this.farewellFrom = this.clock.elapsedTime
+        this.tagsOn = false
+        this.sky.frameMoonFor(false)
+    }
+
+    /** Photo mode: free camera around the current view, with the page hidden by the caller. */
+    startPhoto() {
+        if (this.mode === "photo") return
+        if (this.controls.isLocked) this.controls.unlock()
+        const offset = this.position.clone().sub(this.look)
+        this.photo.target.copy(this.look)
+        this.photo.distance = THREE.MathUtils.clamp(offset.length(), 1.2, 60)
+        this.photo.yaw = Math.atan2(offset.x, offset.z)
+        this.photo.pitch = Math.asin(THREE.MathUtils.clamp(offset.y / Math.max(offset.length(), 1e-3), -0.95, 0.95))
+        this.photo.before = this.mode
+        this.mode = "photo"
+        this.flight = null
+    }
+
+    stopPhoto() {
+        if (this.mode !== "photo") return
+        const before = this.photo.before
+        this.mode = before === "fly" || before === "walk" || before === "photo" ? "overview" : before
+    }
+
+    get inPhoto() {
+        return this.mode === "photo"
+    }
+
+    /** The current picture, at full quality, as a PNG data URL. */
+    capture(): string {
+        const t = this.clock.elapsedTime
+        this.post.render(0, t, this.sky.sunDirection, this.sky.daylight)
+        return this.renderer.domElement.toDataURL("image/png")
     }
 
     interviewer(avatar: Avatar): Person | undefined {
@@ -527,6 +616,12 @@ export class World {
 
     private onPointer = (event: PointerEvent) => {
         this.pointer.set((event.clientX / innerWidth) * 2 - 1, (event.clientY / innerHeight) * 2 - 1)
+        if (this.mode === "photo" && this.photo.dragging) {
+            this.photo.yaw -= (event.clientX - this.photo.x) * 0.005
+            this.photo.pitch = THREE.MathUtils.clamp(this.photo.pitch + (event.clientY - this.photo.y) * 0.004, -0.2, 1.45)
+            this.photo.x = event.clientX
+            this.photo.y = event.clientY
+        }
     }
 
     private onKey = (event: KeyboardEvent) => {
@@ -536,6 +631,22 @@ export class World {
     }
 
     private onKeyUp = (event: KeyboardEvent) => this.keys.delete(event.code)
+
+    private onPhotoDown = (event: PointerEvent) => {
+        if (this.mode !== "photo" || (event.target as HTMLElement)?.closest?.("button, a, input")) return
+        this.photo.dragging = true
+        this.photo.x = event.clientX
+        this.photo.y = event.clientY
+    }
+
+    private onPhotoUp = () => {
+        this.photo.dragging = false
+    }
+
+    private onPhotoWheel = (event: WheelEvent) => {
+        if (this.mode !== "photo") return
+        this.photo.distance = THREE.MathUtils.clamp(this.photo.distance * Math.exp(event.deltaY * 0.001), 1.2, 80)
+    }
 
     private resize() {
         const { clientWidth: w, clientHeight: h } = this.hostElement
@@ -594,6 +705,24 @@ export class World {
             pose.position.y += Math.sin(t * 1.35) * 0.004 + Math.sin(t * 0.31) * 0.006
             pose.position.x += Math.sin(t * 0.23) * 0.012
             this.glideTo(pose, dt, 0.45)
+        } else if (this.mode === "photo") {
+            const p = this.photo
+            const offset = new THREE.Vector3(
+                Math.sin(p.yaw) * Math.cos(p.pitch),
+                Math.sin(p.pitch),
+                Math.cos(p.yaw) * Math.cos(p.pitch),
+            ).multiplyScalar(p.distance)
+            const position = p.target.clone().add(offset)
+            position.y = Math.max(position.y, 0.3)
+            this.glideTo({ position, look: p.target.clone(), fov: this.fov }, dt, 0.25)
+        } else if (this.mode === "farewell" && this.focus) {
+            // Up from the chair and back, slowly at first, until the floor floats small over Earth.
+            const index = AVATARS.findIndex((a) => a.id === this.focus!.id)
+            const k = THREE.MathUtils.smoothstep(t - this.farewellFrom, 0, 14)
+            const x = POD_X[index]
+            const position = new THREE.Vector3(x + 9 * k, SEATED_EYE + 38 * k * k, TABLE_Z + 0.98 + 34 * k)
+            const look = new THREE.Vector3(x * (1 - k), 1.1 - 0.4 * k, TABLE_Z - 1.5 * k)
+            this.glideTo({ position, look, fov: SEATED_FOV + (WIDE_FOV + 8 - SEATED_FOV) * k }, dt, 1.2)
         } else if (this.mode === "met" && this.focus) {
             this.glideTo(this.metPose(this.focus), dt, 0.6)
         } else if (this.mode === "frame" && this.focus) {
@@ -729,6 +858,7 @@ export class World {
         this.crowd?.update(dt, t)
         const close = this.mode === "frame" || this.mode === "fly" || this.mode === "met" || this.mode === "seated"
         this.updateHost(t)
+        this.screen.update(dt)
         this.interviewers.forEach((person, id) => {
             const atTable = close && (this.focus?.id === id || this.panel.some((p) => p.id === id))
             // Everyone at your table looks at you.
@@ -759,6 +889,9 @@ export class World {
         window.removeEventListener("pointermove", this.onPointer)
         window.removeEventListener("keydown", this.onKey)
         window.removeEventListener("keyup", this.onKeyUp)
+        window.removeEventListener("pointerdown", this.onPhotoDown)
+        window.removeEventListener("pointerup", this.onPhotoUp)
+        window.removeEventListener("wheel", this.onPhotoWheel)
         this.controls.dispose()
         this.post.dispose()
         this.envTarget?.dispose()

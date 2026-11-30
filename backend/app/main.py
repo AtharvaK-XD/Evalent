@@ -11,13 +11,16 @@ from fastapi.responses import JSONResponse
 
 from app.auth import TokenVerifier
 from app.config import Settings
+from app.guardrails import install_log_scrubbing
 from app.llm.anthropic_llm import AnthropicLLM
 from app.llm.base import LLM, LLMError
 from app.questions import load_seed_questions
 from app.repos.base import Repository
 from app.repos.postgres import PostgresRepository, create_pool
-from app.routers import extras, interviews, voice
-from app.services.interviews import ConflictError, InterviewService, NotFoundError
+from app.retrieval import LocalEmbedder, VoyageEmbedder
+from app.routers import extras, interviews, practice, voice
+from app.services.interviews import ConflictError, InterviewService, LimitError, NotFoundError
+from app.services.practice import PracticeService
 from app.voice import VoiceService
 
 
@@ -33,6 +36,7 @@ def create_app(
     """
     settings = settings or Settings()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    install_log_scrubbing()
     # Checked first so a missing .env is reported by name.
     if repo is None or llm is None:
         settings.require_for_server()
@@ -42,6 +46,7 @@ def create_app(
         pool = client = None
         voice_http = http or httpx.AsyncClient()
         app.state.voice = VoiceService(settings, voice_http)
+        app.state.http = voice_http
         repository, model = repo, llm
         if repository is None:
             pool = await create_pool(settings.database_url)
@@ -51,7 +56,13 @@ def create_app(
             client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, max_retries=0, timeout=60.0)
             model = AnthropicLLM(client, settings, repository.log_llm_call)
         await repository.upsert_questions(load_seed_questions())
-        app.state.service = InterviewService(repository, model)
+        embedder = (
+            VoyageEmbedder(settings.voyage_api_key, voice_http)
+            if settings.voyage_api_key
+            else LocalEmbedder()
+        )
+        app.state.service = InterviewService(repository, model, embedder, settings.daily_interview_limit)
+        app.state.practice = PracticeService(repository, embedder)
         try:
             yield
         finally:
@@ -70,7 +81,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-Sample-Rate"],
     )
@@ -82,6 +93,10 @@ def create_app(
     @app.exception_handler(ConflictError)
     async def conflict(_: Request, error: ConflictError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.exception_handler(LimitError)
+    async def limited(_: Request, error: LimitError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=429)
 
     @app.exception_handler(LLMError)
     async def model_unavailable(_: Request, __: LLMError) -> JSONResponse:
@@ -96,4 +111,5 @@ def create_app(
     app.include_router(interviews.router)
     app.include_router(voice.router)
     app.include_router(extras.router)
+    app.include_router(practice.router)
     return app

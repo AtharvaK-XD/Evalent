@@ -25,6 +25,28 @@ function recognitionClass(): RecognitionConstructor | null {
     return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
+/** Accents speech recognition can be tuned for. "" follows the browser's language. */
+export const ACCENTS: readonly (readonly [string, string])[] = [
+    ["", "Same as my browser"],
+    ["en-IN", "Indian English"],
+    ["en-GB", "British English"],
+    ["en-US", "American English"],
+    ["en-AU", "Australian English"],
+    ["en-ZA", "South African English"],
+    ["en-NG", "Nigerian English"],
+]
+
+const ACCENT_KEY = "evalent.accent"
+
+export function savedAccent(): string {
+    const value = localStorage.getItem(ACCENT_KEY) ?? ""
+    return ACCENTS.some(([code]) => code === value) ? value : ""
+}
+
+export function saveAccent(code: string) {
+    localStorage.setItem(ACCENT_KEY, code)
+}
+
 export function canListen(): boolean {
     return recognitionClass() !== null
 }
@@ -74,7 +96,7 @@ export class Listener {
         if (this.active) return
         this.active = true
         const recognition = new Recognition()
-        recognition.lang = navigator.language || "en-US"
+        recognition.lang = savedAccent() || navigator.language || "en-US"
         recognition.continuous = true
         recognition.interimResults = true
         recognition.onresult = (event) => {

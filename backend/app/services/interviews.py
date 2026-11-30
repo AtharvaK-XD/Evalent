@@ -10,16 +10,20 @@ import statistics
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from app.domain import (
+    EDITOR_QTYPES,
     Interview,
     InterviewState,
     InterviewType,
     Level,
     Message,
+    Question,
     Report,
     Sender,
     Status,
+    new_id,
     utcnow,
 )
 from app.engine import interview as engine
@@ -28,13 +32,37 @@ from app.llm.prompts import interviewer as prompts
 from app.llm.prompts import report as report_prompts
 from app.llm.prompts.assess import assess_request
 from app.personas import DEFAULT_INTERVIEWER
-from app.questions import GENERAL, PERSONAL, role_key, select_questions
+from app.questions import CURVEBALL, GENERAL, INTRO, PERSONAL, role_key, select_questions
 from app.repos.base import Repository
+from app.retrieval import Embedder, LocalEmbedder, QuestionIndex
 
 SKIP_TEXT = "(skipped this question)"
 SKIPPED_LABEL = "skipped"
 # Questions asked in this many recent interviews are not asked again if avoidable.
 RECENT_INTERVIEWS = 3
+MAX_HINTS_PER_QUESTION = 2
+# Question kinds where pushing back on a strong answer makes sense.
+CHALLENGE_QTYPES = {"technical", "system_design", "project"}
+CUSTOM_ROLE = "custom"
+CUSTOM_RUBRIC = [
+    "Answers the question directly",
+    "Gives a concrete example from real experience",
+    "Explains the reasoning and trade-offs",
+    "Clear structure and a definite ending",
+]
+_FIRST_HINTS = {
+    "coding": "Start with the simplest input you can think of, and say what the function should return.",
+    "debugging": "Run the code in your head with the smallest input that could go wrong, line by line.",
+    "sql": "Write down which tables hold the answer and how they join before writing the query.",
+    "system_design": "Begin with who uses it and how much traffic, then sketch the main parts.",
+    "behavioural": "Pick one real situation and tell it as situation, task, what you did, and the result.",
+    "technical": "Define the key idea in one sentence, then show how you would use it on a real system.",
+    "project": "Anchor your answer in one concrete part of the project you know best.",
+}
+_GENERIC_HINTS = (
+    "Take a breath. Give one concrete example from your own experience, then say what it shows.",
+    "Say your structure first, for example 'three things', then go through them.",
+)
 
 Event = tuple[str, dict]
 
@@ -45,6 +73,10 @@ class NotFoundError(Exception):
 
 class ConflictError(Exception):
     pass
+
+
+class LimitError(Exception):
+    """The candidate has started as many interviews today as the server allows."""
 
 
 @dataclass(frozen=True)
@@ -85,9 +117,14 @@ def progress(interview: Interview) -> dict:
 
 
 class InterviewService:
-    def __init__(self, repo: Repository, llm: LLM) -> None:
+    def __init__(
+        self, repo: Repository, llm: LLM, embedder: Embedder | None = None, daily_limit: int = 20
+    ) -> None:
         self.repo = repo
         self.llm = llm
+        self.embedder: Embedder = embedder or LocalEmbedder()
+        self.index = QuestionIndex(self.embedder)
+        self.daily_limit = daily_limit
         # One turn at a time per interview. Enough for a single server process.
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._report_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -103,15 +140,52 @@ class InterviewService:
         interviewer: str = DEFAULT_INTERVIEWER,
         resume: str | None = None,
         panel: list[str] | None = None,
+        options: dict | None = None,
+        custom_questions: list[str] | None = None,
+        question_slugs: list[str] | None = None,
     ) -> Interview:
+        """A new interview. custom_questions (the candidate's own) or question_slugs (picked from the
+        library) replace the usual selection when given."""
         past = await self.repo.list_interviews(user_id)
-        asked: set[str] = set()
-        for earlier in past[:RECENT_INTERVIEWS]:
-            asked.update(q.id for q in await self.repo.get_interview_questions(earlier.id))
-        bank = await self.repo.list_questions(sorted({role_key(role), GENERAL}))
-        questions = select_questions(bank, role, interview_type, duration, exclude=asked)
+        today = utcnow().date()
+        if sum(1 for i in past if i.created_at.date() == today) >= self.daily_limit:
+            raise LimitError(f"You can start up to {self.daily_limit} interviews a day. Come back tomorrow.")
+        if custom_questions:
+            questions = [
+                Question(
+                    id=new_id(),
+                    slug=f"custom-{uuid4().hex}",
+                    role=CUSTOM_ROLE,
+                    level="any",
+                    topic="your question",
+                    qtype="technical",
+                    difficulty="medium",
+                    text=" ".join(text.split()),
+                    rubric_points=CUSTOM_RUBRIC,
+                    owner_id=user_id,
+                )
+                for text in custom_questions
+            ]
+            await self.repo.upsert_questions(questions)
+        elif question_slugs:
+            found = {q.slug: q for q in await self.repo.questions_by_slugs(question_slugs)}
+            questions = [
+                found[s] for s in dict.fromkeys(question_slugs) if s in found and not found[s].owner_id
+            ]
+        else:
+            asked: set[str] = set()
+            for earlier in past[:RECENT_INTERVIEWS]:
+                asked.update(q.id for q in await self.repo.get_interview_questions(earlier.id))
+            bank = await self.repo.list_questions(sorted({role_key(role), GENERAL}))
+            ranker = None
+            profile = "\n".join(
+                x for x in (role, job_description, resume, (options or {}).get("project")) if x
+            )
+            if resume or job_description:
+                ranker, _ = await self.index.ranker(bank, profile)
+            questions = select_questions(bank, role, interview_type, duration, exclude=asked, ranker=ranker)
         if not questions:
-            raise RuntimeError("The question bank is empty")
+            raise ConflictError("No questions were found for that interview")
         interview = Interview(
             user_id=user_id,
             role=role,
@@ -123,10 +197,51 @@ class InterviewService:
             memory=await self._memory(past, interviewer),
             resume=resume,
             panel=[p for p in dict.fromkeys(panel or []) if p != interviewer][:2],
+            options={k: v for k, v in (options or {}).items() if v},
             state=InterviewState(total_questions=len(questions)),
         )
         await self.repo.create_interview(interview, [q.id for q in questions])
         return interview
+
+    async def current_question(self, interview: Interview) -> dict | None:
+        """What the browser needs about the question being asked now (editor code, kind)."""
+        index = interview.state.question_index
+        if index < 0:
+            return None
+        questions = await self.repo.get_interview_questions(interview.id)
+        if index >= len(questions):
+            return None
+        return self._question_info(questions[index], index, interview.state)
+
+    @staticmethod
+    def _question_info(question: Question, index: int, state: InterviewState) -> dict:
+        return {
+            "index": index,
+            "qtype": question.qtype,
+            "topic": question.topic,
+            "editor": question.qtype in EDITOR_QTYPES,
+            "code": question.code if question.qtype in EDITOR_QTYPES else None,
+            "hints_left": MAX_HINTS_PER_QUESTION - state.hints.count(index),
+        }
+
+    async def hint(self, interview_id: str, user_id: str) -> dict:
+        """A nudge on the current question. Each one is noted in the report."""
+        await self.get(interview_id, user_id)
+        lock = self._locks[interview_id]
+        if lock.locked():
+            raise ConflictError("Wait for the interviewer to finish speaking")
+        async with lock:
+            interview = await self.get(interview_id, user_id)
+            index = interview.state.question_index
+            if interview.status is not Status.IN_PROGRESS or index < 0:
+                raise ConflictError("Hints are for interview questions")
+            given = interview.state.hints.count(index)
+            if given >= MAX_HINTS_PER_QUESTION:
+                raise ConflictError("You have used both hints for this question")
+            question = (await self.repo.get_interview_questions(interview_id))[index]
+            interview.state = replace(interview.state, hints=(*interview.state.hints, index))
+            await self.repo.update_interview(interview)
+        return {"hint": _hint_text(question, given), "hints_left": MAX_HINTS_PER_QUESTION - given - 1}
 
     async def retry_weak(self, interview_id: str, user_id: str) -> Interview:
         """A short new interview made of the questions this one went worst on."""
@@ -151,6 +266,7 @@ class InterviewService:
             interviewer=interview.interviewer,
             memory=await self._memory(past, interview.interviewer),
             resume=interview.resume,
+            options=dict(interview.options),
             state=InterviewState(total_questions=len(ids)),
         )
         await self.repo.create_interview(again, ids)
@@ -208,6 +324,7 @@ class InterviewService:
                 "Saying 'let me think about that' buys time naturally."
             )
         return {
+            "moments": _moments(messages),
             "answers": len(spoken),
             "speaking_seconds": round(seconds),
             "words_per_minute": pace,
@@ -316,10 +433,15 @@ class InterviewService:
             request = report_prompts.report_request(interview, questions, messages)
             draft = await self.llm.write_report(request)
             by_number = {item.number: item for item in draft.questions}
+            thinking: Counter[int] = Counter()
+            for m in messages:
+                if m.sender is Sender.CANDIDATE and m.delivery:
+                    thinking[m.question_index] += round(float(m.delivery.get("thinking", 0) or 0))
             scored = []
             for item in request.answered:
                 feedback = by_number.get(item.number)
                 score = 0 if item.skipped or feedback is None else max(0, min(10, feedback.score))
+                question = questions[item.number - 1] if 0 < item.number <= len(questions) else None
                 scored.append(
                     {
                         "number": item.number,
@@ -330,6 +452,11 @@ class InterviewService:
                         "missed": feedback.missed if feedback else item.rubric_points,
                         "comment": feedback.comment if feedback else "",
                         "better_answer": feedback.better_answer if feedback else "",
+                        "slug": question.slug if question else None,
+                        "topic": question.topic if question else None,
+                        "qtype": question.qtype if question else None,
+                        "hints": interview.state.hints.count(item.number - 1),
+                        "thinking_seconds": thinking[item.number - 1],
                     }
                 )
             overall = round(sum(q["score"] for q in scored) * 10 / len(scored)) if scored else 0
@@ -443,28 +570,39 @@ class InterviewService:
         if interview.status is Status.COMPLETED:
             raise ConflictError("This interview has ended")
 
-    async def _follow_up(self, interview: Interview, questions: list, history: list[Message]) -> str | None:
-        """What a vague or partial answer left out, if a follow-up question is worth asking."""
+    async def _follow_up(
+        self, interview: Interview, questions: list, history: list[Message]
+    ) -> tuple[str | None, str | None]:
+        """(what a vague answer left out, a claim in a strong answer to push back on), when worth it."""
         state = interview.state
         last = history[-1] if history else None
         if (
             last is None
             or last.sender is not Sender.CANDIDATE
             or last.answer_label == SKIPPED_LABEL
+            or (last.delivery or {}).get("cut_in")
             or not 0 <= state.question_index < len(questions)
             or state.follow_ups >= engine.MAX_FOLLOW_UPS
-            or questions[state.question_index].qtype == PERSONAL
+            or questions[state.question_index].qtype in (PERSONAL, INTRO, CURVEBALL)
+            or interview.type is InterviewType.INTRO
+            or interview.options.get("style") == "rapid"
         ):
-            return None
+            return None, None
+        question = questions[state.question_index]
         try:
-            assessment = await self.llm.assess_answer(
-                assess_request(interview, questions[state.question_index], last.content)
-            )
+            assessment = await self.llm.assess_answer(assess_request(interview, question, last.content))
         except LLMError:
-            return None  # the interview carries on without a follow-up
+            return None, None  # the interview carries on without a follow-up
         if assessment.quality in ("vague", "partial") and assessment.follow_up.strip():
-            return assessment.follow_up.strip()
-        return None
+            return assessment.follow_up.strip(), None
+        if (
+            assessment.quality == "strong"
+            and assessment.challenge.strip()
+            and question.qtype in CHALLENGE_QTYPES
+            and interview.options.get("style") != "friendly"
+        ):
+            return None, assessment.challenge.strip()
+        return None, None
 
     @staticmethod
     def _speaker(interview: Interview, move: engine.Move) -> str:
@@ -477,21 +615,36 @@ class InterviewService:
     async def _reply(self, interview: Interview, history: list[Message]) -> AsyncIterator[Event]:
         questions = await self.repo.get_interview_questions(interview.id)
         if any(m.sender is Sender.INTERVIEWER for m in history):
-            follow_up = await self._follow_up(interview, questions, history)
-            move, state = engine.advance(interview.state, utcnow(), follow_up)
+            follow_up, challenge = await self._follow_up(interview, questions, history)
+            move, state = engine.advance(interview.state, utcnow(), follow_up, challenge)
         else:
             move, state = engine.start(interview.state, interview.duration, utcnow())
 
         speaker = self._speaker(interview, move)
         yield "speaker", {"id": speaker}
-        instruction = prompts.directive(move, questions, interview.role, speaker if interview.panel else None)
+        last = history[-1] if history else None
+        cut_in = bool(last and last.sender is Sender.CANDIDATE and (last.delivery or {}).get("cut_in"))
+        previous = next((m.speaker for m in reversed(history) if m.sender is Sender.INTERVIEWER), None)
+        on_panel = speaker if interview.panel else None
+        before = previous if interview.panel else None
+        instruction = prompts.directive(
+            move,
+            questions,
+            interview.role,
+            on_panel,
+            previous_speaker=before,
+            cut_in=cut_in,
+            interview_type=interview.type,
+        )
         request = ReplyRequest(
             system=prompts.system_prompt(interview, questions),
             messages=prompts.build_messages(history, instruction),
             purpose="interviewer",
             interview_id=interview.id,
             user_id=interview.user_id,
-            fallback_text=prompts.scripted_reply(move, questions, interview, speaker),
+            fallback_text=prompts.scripted_reply(
+                move, questions, interview, speaker, previous_speaker=before, cut_in=cut_in
+            ),
         )
         try:
             async for event in self.llm.stream_reply(request):
@@ -514,6 +667,11 @@ class InterviewService:
                     )
                     await self.repo.commit_turn(updated, message)
                     yield "meta", progress(updated)
+                    if move.kind is engine.MoveKind.ASK and 0 <= move.question_index < len(questions):
+                        yield (
+                            "question",
+                            self._question_info(questions[move.question_index], move.question_index, state),
+                        )
                     yield "done", {"message_id": message.id, "content": message.content}
         except LLMError as error:
             yield (
@@ -523,3 +681,49 @@ class InterviewService:
                     "retryable": error.retryable,
                 },
             )
+
+
+def _hint_text(question: Question, given: int) -> str:
+    """The first hint is a way in; the second points at something a good answer covers."""
+    if question.qtype in (PERSONAL, INTRO, CURVEBALL, "hr") or not question.rubric_points:
+        return _GENERIC_HINTS[given % len(_GENERIC_HINTS)]
+    if given == 0:
+        return _FIRST_HINTS.get(
+            question.qtype, "Start with the main idea in one sentence, then give an example."
+        )
+    point = question.rubric_points[0].rstrip(".")
+    return f"One thing a strong answer covers: {point[0].lower()}{point[1:]}."
+
+
+def _moments(messages: list[Message]) -> list[dict]:
+    """Answers worth hearing again: long pauses, many filler words, running long, cut off, hints."""
+    moments = []
+    answer = 0
+    for message in messages:
+        if message.sender is not Sender.CANDIDATE or message.answer_label == SKIPPED_LABEL:
+            continue
+        answer += 1
+        d = message.delivery or {}
+        seconds = float(d.get("seconds", 0) or 0)
+        found = []
+        if d.get("cut_in"):
+            found.append("The interviewer cut in because this ran long")
+        elif seconds > 150:
+            found.append(f"Ran for {round(seconds / 60, 1)} minutes")
+        if float(d.get("longest_pause", 0) or 0) >= 5:
+            found.append(f"A {round(d['longest_pause'])}-second pause")
+        if seconds >= 20 and d.get("fillers", 0) / (seconds / 60) >= 6:
+            top = max((d.get("filler_words") or {"um": 0}).items(), key=lambda kv: kv[1])[0]
+            found.append(f'{d["fillers"]} filler words, mostly "{top}"')
+        if float(d.get("thinking", 0) or 0) >= 5:
+            found.append(f"Took {round(d['thinking'])} seconds to think first")
+        if found:
+            moments.append(
+                {
+                    "answer": answer,
+                    "question_number": message.question_index + 1,
+                    "notes": found,
+                    "excerpt": " ".join(message.content.split()[:24]),
+                }
+            )
+    return moments[:8]

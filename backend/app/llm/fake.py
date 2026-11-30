@@ -89,7 +89,8 @@ class FakeLLM:
             else "strong"
         )
         follow_up = missed[0] if self.follow_ups and quality != "strong" and missed else ""
-        return AnswerAssessment(quality=quality, missed=missed, follow_up=follow_up)
+        challenge = covered[0] if self.follow_ups and quality == "strong" and covered else ""
+        return AnswerAssessment(quality=quality, missed=missed, follow_up=follow_up, challenge=challenge)
 
     async def read_document(self, request: DocumentRequest) -> str:
         raise LLMError("Reading PDF files needs the Claude key. Paste the text instead.", retryable=False)

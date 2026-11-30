@@ -10,7 +10,8 @@ Supabase.
 streaming replies, five interviewers with their own personalities, panels of up to three,
 follow-up questions on vague answers, resumes, coding and design rounds, voice-only answers,
 delivery coaching, scored reports with spoken model answers, progress over time, and an admin
-page with model cost and speed. Retrieval over embeddings is still to come.
+page with model cost and speed. Questions are picked to fit your resume and job description with
+embeddings, and a scoring accuracy test measures how closely Claude's scores match a person's.
 
 ```
 Browser (React app in web/)
@@ -107,6 +108,46 @@ sofas.
 - Migrations: `0003_interviewers_and_reports.sql` adds interviewers and reports;
   `0004_resume_panel_coaching.sql` adds resumes, panels, delivery and speakers, and the coding type.
 
+## Rounds and practice
+
+- **Rounds:** technical, behavioural, mixed, system design, coding, debugging (broken code in the
+  editor), SQL (queries run on a sample database), a project deep dive (paste notes or a public
+  GitHub link), HR and salary, a "tell me about yourself" drill with coaching between tries, and
+  a full hiring loop (screening, technical, system design, HR) that ends in a hire or no-hire.
+- **Interviewer styles:** standard, friendly, strict or rapid-fire. Interviewers push back once
+  on a strong answer, ask one curveball in longer interviews, cut in politely when an answer runs
+  far too long, and hand over to each other by name on a panel.
+- **While answering:** two hints per question and thinking time, both noted in the feedback; an
+  accent setting for speech recognition; JavaScript runs in a locked-down worker and SQL on a
+  fresh in-memory copy of the sample data. Python is talked through, not run.
+- **Practice page:** readiness for a role from your recent scores, a question a day with a
+  streak, a practice plan from your weakest topics, the question library, and every answer you
+  have given to one question side by side.
+- **Your own questions:** write up to ten and the interviewer asks those instead.
+- **Report:** moments worth hearing again, your resume against the job, save as PDF.
+- **Your data:** one button on My interviews deletes every interview, answer and report, and the
+  recordings in your browser. Email addresses and phone numbers are removed from resumes and
+  answers before they reach Claude, and from the server's logs. Each person can start 20
+  interviews a day (`DAILY_INTERVIEW_LIMIT`).
+
+### Choosing questions
+
+With a resume or job description, the question bank is ranked by how close each question is to
+you (cosine similarity of embeddings), then spread out with maximal marginal relevance so the
+interview does not dwell on one topic. With `VOYAGE_API_KEY` set the vectors come from Voyage AI;
+without it, from a local hashed bag-of-words model that needs no network.
+
+### How far to trust the scores
+
+`backend/data/eval/answers.jsonl` holds 30 sample answers of deliberately varied quality. Score
+each one yourself on the admin page, then run the test: Claude scores the same answers through
+the same prompt it uses for real interviews, and the page shows the average gap, how often the
+two land within one point, and Pearson and Spearman correlation. From the command line:
+
+```powershell
+uv run --project backend python backend/scripts/run_eval.py
+```
+
 ## Room sound and recordings
 
 - The interviewer's voice is placed across the table with HRTF panning and given the echo of a
@@ -166,7 +207,7 @@ an in-memory store, so it costs nothing and forgets everything when you stop it.
 1. **Server settings.** Fill in `.env` (copied from `.env.example`): `SUPABASE_URL`,
    `DATABASE_URL` (the *Session pooler* string), `ANTHROPIC_API_KEY`, and for the video
    interviewer `SIMLI_API_KEY` and `ELEVENLABS_API_KEY`.
-2. **Database.** Create the tables once:
+2. **Database.** Create the tables once (and again after an update, for new migrations):
 
    ```powershell
    uv run --project backend python backend/scripts/apply_migrations.py

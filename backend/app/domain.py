@@ -27,6 +27,29 @@ class InterviewType(StrEnum):
     MIXED = "mixed"
     SYSTEM_DESIGN = "system_design"
     CODING = "coding"
+    # Read broken code and say how to fix it.
+    DEBUGGING = "debugging"
+    # Write queries against a small sample database.
+    SQL = "sql"
+    # Questions about a project the candidate pastes in (README, notes or code).
+    PROJECT = "project"
+    # People, motivation and salary: the HR round.
+    HR = "hr"
+    # "Tell me about yourself", practised until it flows.
+    INTRO = "intro"
+    # A whole hiring loop: screening, technical, system design and HR, back to back.
+    LOOP = "loop"
+
+
+# The editor opens for these kinds of question.
+EDITOR_QTYPES = frozenset({"coding", "debugging", "sql"})
+
+
+class Style(StrEnum):
+    STANDARD = "standard"
+    FRIENDLY = "friendly"
+    STRICT = "strict"
+    RAPID = "rapid"
 
 
 class Status(StrEnum):
@@ -52,6 +75,10 @@ class InterviewState:
     deadline: datetime | None = None
     # Follow-up questions already asked about the current question.
     follow_ups: int = 0
+    # Times the interviewer has pushed back on a strong answer, in the whole interview.
+    challenges: int = 0
+    # One entry per hint given: the question index it was given on.
+    hints: tuple[int, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -59,6 +86,8 @@ class InterviewState:
             "question_index": self.question_index,
             "deadline": self.deadline.isoformat() if self.deadline else None,
             "follow_ups": self.follow_ups,
+            "challenges": self.challenges,
+            "hints": list(self.hints),
         }
 
     @classmethod
@@ -69,6 +98,8 @@ class InterviewState:
             question_index=data["question_index"],
             deadline=datetime.fromisoformat(deadline) if deadline else None,
             follow_ups=data.get("follow_ups", 0),
+            challenges=data.get("challenges", 0),
+            hints=tuple(data.get("hints") or ()),
         )
 
 
@@ -83,6 +114,10 @@ class Question:
     difficulty: str
     text: str
     rubric_points: list[str]
+    # Shown in the editor, never spoken: broken code to debug, or the tables for a SQL question.
+    code: str | None = None
+    # Set for questions a candidate wrote themselves; only they are ever asked them.
+    owner_id: str | None = None
 
 
 @dataclass
@@ -102,6 +137,8 @@ class Interview:
     resume: str | None = None
     # Other interviewers joining as a panel (the lead is `interviewer`).
     panel: list[str] = field(default_factory=list)
+    # Smaller choices: "style" (Style), "project" (text of a project for a deep dive).
+    options: dict = field(default_factory=dict)
     status: Status = Status.CREATED
     started_at: datetime | None = None
     ended_at: datetime | None = None

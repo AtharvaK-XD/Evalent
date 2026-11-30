@@ -48,6 +48,8 @@ def _question(row: asyncpg.Record) -> Question:
         difficulty=row["difficulty"],
         text=row["text"],
         rubric_points=row["rubric_points"],
+        code=row.get("code"),
+        owner_id=str(row["owner_id"]) if row.get("owner_id") else None,
     )
 
 
@@ -64,6 +66,7 @@ def _interview(row: asyncpg.Record) -> Interview:
         memory=row["memory"],
         resume=row["resume"],
         panel=list(row["panel"] or []),
+        options=dict(row.get("options") or {}),
         status=Status(row["status"]),
         state=InterviewState.from_dict(row["state"]),
         started_at=row["started_at"],
@@ -96,18 +99,51 @@ class PostgresRepository:
         await self.pool.executemany(
             """
             insert into public.questions
-                (id, slug, role, level, topic, qtype, difficulty, text, rubric_points)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                (id, slug, role, level, topic, qtype, difficulty, text, rubric_points, code, owner_id)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             on conflict (slug) do update set
                 role = excluded.role, level = excluded.level, topic = excluded.topic,
                 qtype = excluded.qtype, difficulty = excluded.difficulty, text = excluded.text,
-                rubric_points = excluded.rubric_points
+                rubric_points = excluded.rubric_points, code = excluded.code
             """,
             [
-                (q.id, q.slug, q.role, q.level, q.topic, q.qtype, q.difficulty, q.text, q.rubric_points)
+                (
+                    q.id,
+                    q.slug,
+                    q.role,
+                    q.level,
+                    q.topic,
+                    q.qtype,
+                    q.difficulty,
+                    q.text,
+                    q.rubric_points,
+                    q.code,
+                    q.owner_id,
+                )
                 for q in questions
             ],
         )
+
+    async def questions_by_slugs(self, slugs: list[str]) -> list[Question]:
+        rows = await self.pool.fetch("select * from public.questions where slug = any($1::text[])", slugs)
+        by_slug = {row["slug"]: _question(row) for row in rows}
+        return [by_slug[s] for s in slugs if s in by_slug]
+
+    async def delete_user_data(self, user_id: str) -> int:
+        async with self.pool.acquire() as connection, connection.transaction():
+            deleted = await connection.fetchval(
+                "with gone as (delete from public.interviews where user_id = $1 returning 1) "
+                "select count(*) from gone",
+                user_id,
+            )
+            await connection.execute(
+                """
+                delete from public.questions q where q.owner_id = $1
+                and not exists (select 1 from public.interview_questions iq where iq.question_id = q.id)
+                """,
+                user_id,
+            )
+        return int(deleted or 0)
 
     async def list_questions(self, roles: list[str]) -> list[Question]:
         rows = await self.pool.fetch(
@@ -121,8 +157,8 @@ class PostgresRepository:
                 """
                 insert into public.interviews
                     (id, user_id, role, level, type, duration, job_description, status, state, created_at,
-                     interviewer, memory, resume, panel)
-                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                     interviewer, memory, resume, panel, options)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 """,
                 interview.id,
                 interview.user_id,
@@ -138,6 +174,7 @@ class PostgresRepository:
                 interview.memory,
                 interview.resume,
                 interview.panel,
+                interview.options,
             )
             await connection.executemany(
                 """

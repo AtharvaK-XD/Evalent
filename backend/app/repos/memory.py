@@ -23,6 +23,17 @@ class MemoryRepository:
     async def list_questions(self, roles: list[str]) -> list[Question]:
         return sorted((q for q in self.questions.values() if q.role in roles), key=lambda q: q.slug)
 
+    async def questions_by_slugs(self, slugs: list[str]) -> list[Question]:
+        return [self.questions[s] for s in slugs if s in self.questions]
+
+    async def delete_user_data(self, user_id: str) -> int:
+        mine = [i for i, interview in self.interviews.items() if interview.user_id == user_id]
+        for interview_id in mine:
+            for table in (self.interviews, self.interview_questions, self.messages, self.reports):
+                table.pop(interview_id, None)
+        self.questions = {s: q for s, q in self.questions.items() if q.owner_id != user_id}
+        return len(mine)
+
     async def create_interview(self, interview: Interview, question_ids: list[str]) -> None:
         self.interviews[interview.id] = copy.deepcopy(interview)
         self.interview_questions[interview.id] = list(question_ids)

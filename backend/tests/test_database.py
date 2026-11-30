@@ -79,6 +79,7 @@ async def test_migration_repository_and_row_level_security(database_url):
                 "0002_personal_questions.sql",
                 "0003_interviewers_and_reports.sql",
                 "0004_resume_panel_coaching.sql",
+                "0005_rounds_practice.sql",
             ]
             assert await apply(connection) == []
             await connection.execute(

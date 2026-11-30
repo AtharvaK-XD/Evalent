@@ -2,7 +2,16 @@
 // local demo; otherwise only for the emails in ADMIN_EMAILS.
 
 import * as React from "react"
-import { adminMetrics, type CallSummary, type Metrics } from "../lib/api"
+import {
+    adminMetrics,
+    evalSet,
+    runEval,
+    saveEvalLabels,
+    type CallSummary,
+    type EvalItem,
+    type EvalResult,
+    type Metrics,
+} from "../lib/api"
 import { errorMessage, Loading, Masthead, Notice, PageFoot, useRequireSignIn } from "../ui"
 import { useStageEffect } from "../world/Stage"
 
@@ -11,6 +20,7 @@ const PURPOSES: Record<string, string> = {
     assess: "Answer checks (follow-ups)",
     report: "Feedback reports",
     resume: "Resume reading",
+    eval: "Scoring test",
 }
 
 const ms = (value: number | null) => (value === null ? "—" : value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value} ms`)
@@ -32,6 +42,141 @@ function Row({ name, summary }: { name: string; summary: CallSummary }) {
                 <span>{usd(summary.cost_usd)}</span>
             </p>
         </div>
+    )
+}
+
+/** The scoring accuracy test: you score sample answers, the model scores them, and we compare. */
+function ScoringTest() {
+    const [items, setItems] = React.useState<EvalItem[] | null>(null)
+    const [result, setResult] = React.useState<EvalResult | null>(null)
+    const [scores, setScores] = React.useState<Record<string, number | null>>({})
+    const [state, setState] = React.useState<"idle" | "saving" | "running">("idle")
+    const [error, setError] = React.useState<string | null>(null)
+    const [open, setOpen] = React.useState(false)
+
+    React.useEffect(() => {
+        evalSet().then(
+            (data) => {
+                setItems(data.items)
+                setResult(data.last)
+                setScores(Object.fromEntries(data.items.map((i) => [i.id, i.human_score])))
+            },
+            (reason) => setError(errorMessage(reason)),
+        )
+    }, [])
+
+    if (error) return <Notice kind="error">{error}</Notice>
+    if (!items) return null
+    const labelled = Object.values(scores).filter((s) => s !== null).length
+    const dirty = items.some((i) => i.human_score !== scores[i.id])
+
+    async function save() {
+        setState("saving")
+        try {
+            await saveEvalLabels(scores)
+            setItems((now) => now && now.map((i) => ({ ...i, human_score: scores[i.id] ?? null })))
+        } catch (reason) {
+            setError(errorMessage(reason))
+        } finally {
+            setState("idle")
+        }
+    }
+
+    async function run() {
+        setState("running")
+        try {
+            if (dirty) await saveEvalLabels(scores)
+            setResult(await runEval())
+        } catch (reason) {
+            setError(errorMessage(reason))
+        } finally {
+            setState("idle")
+        }
+    }
+
+    const m = result?.metrics
+    return (
+        <section className="scoring-test">
+            <h2 className="section-title">How far to trust the scores</h2>
+            <p className="hint">
+                Score each sample answer yourself, from 0 to 10, then let the model score the same answers. The closer the two, the more
+                the feedback can be trusted. You have scored {labelled} of {items.length}. With a Claude key, a run makes one call per
+                scored answer.
+            </p>
+            {m && m.n > 0 && (
+                <dl className="delivery-stats">
+                    <div>
+                        <dt>Average gap</dt>
+                        <dd>{m.mae} points</dd>
+                    </div>
+                    <div>
+                        <dt>Within one point</dt>
+                        <dd>{Math.round((m.within_one ?? 0) * 100)}% of answers</dd>
+                    </div>
+                    <div>
+                        <dt>Agreement (Pearson)</dt>
+                        <dd>{m.pearson ?? "—"}</dd>
+                    </div>
+                    <div>
+                        <dt>Same order (Spearman)</dt>
+                        <dd>{m.spearman ?? "—"}</dd>
+                    </div>
+                    <div>
+                        <dt>Scorer</dt>
+                        <dd>
+                            {result!.model}, {m.n} answers, {new Date(result!.at).toLocaleDateString()}
+                        </dd>
+                    </div>
+                </dl>
+            )}
+            <div className="row-links">
+                <button type="button" className="textlink" onClick={() => setOpen(!open)}>
+                    {open ? "Hide the answers" : "Score the answers"}
+                </button>
+                {dirty && (
+                    <button type="button" className="textlink" disabled={state !== "idle"} onClick={save}>
+                        {state === "saving" ? "Saving…" : "Save my scores"}
+                    </button>
+                )}
+                <button type="button" className="link-strong" disabled={state !== "idle" || labelled === 0} onClick={run}>
+                    {state === "running" ? "The model is scoring…" : "Run the test"}
+                </button>
+            </div>
+            {open && (
+                <ol className="eval-items">
+                    {items.map((item) => (
+                        <li key={item.id}>
+                            <p className="eval-q">{item.question}</p>
+                            <blockquote>{item.answer}</blockquote>
+                            <details>
+                                <summary>What a good answer covers</summary>
+                                <ul>
+                                    {item.rubric_points.map((point) => (
+                                        <li key={point}>{point}</li>
+                                    ))}
+                                </ul>
+                            </details>
+                            <label className="eval-score">
+                                Your score
+                                <input
+                                    type="range"
+                                    min={0}
+                                    max={10}
+                                    value={scores[item.id] ?? 5}
+                                    onChange={(e) => setScores({ ...scores, [item.id]: Number(e.target.value) })}
+                                />
+                                <output>{scores[item.id] ?? "not scored"}</output>
+                                {scores[item.id] !== null && (
+                                    <button type="button" className="textlink" onClick={() => setScores({ ...scores, [item.id]: null })}>
+                                        Clear
+                                    </button>
+                                )}
+                            </label>
+                        </li>
+                    ))}
+                </ol>
+            )}
+        </section>
     )
 }
 
@@ -88,6 +233,7 @@ export default function Admin() {
                         </ol>
                     </>
                 )}
+                {metrics && <ScoringTest />}
             </main>
             <PageFoot />
         </div>

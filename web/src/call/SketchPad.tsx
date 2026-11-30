@@ -85,7 +85,21 @@ export function drawDiagram(g: CanvasRenderingContext2D, diagram: Diagram, width
     }
 }
 
-export function SketchPad({ mode, value, onChange }: { mode: "code" | "sketch"; value: string; onChange: (value: string) => void }) {
+export function SketchPad({
+    mode,
+    value,
+    onChange,
+    title,
+    note,
+    children,
+}: {
+    mode: "code" | "sketch"
+    value: string
+    onChange: (value: string) => void
+    title?: string
+    note?: string
+    children?: React.ReactNode
+}) {
     const canvas = React.useRef<HTMLCanvasElement>(null)
     React.useEffect(() => {
         if (mode !== "sketch" || !canvas.current) return
@@ -96,11 +110,12 @@ export function SketchPad({ mode, value, onChange }: { mode: "code" | "sketch"; 
     return (
         <section className="sketch-pad" aria-label={mode === "code" ? "Your code" : "Your design sketch"}>
             <p className="sketch-title">
-                {mode === "code" ? "Your code" : "Your sketch"}
+                {title ?? (mode === "code" ? "Your code" : "Your sketch")}
                 <span>
-                    {mode === "code"
-                        ? "Write here and talk it through out loud. It goes with your answer."
-                        : "One line per connection, like Client -> API: HTTPS. Talk it through out loud."}
+                    {note ??
+                        (mode === "code"
+                            ? "Write here and talk it through out loud. It goes with your answer."
+                            : "One line per connection, like Client -> API: HTTPS. Talk it through out loud.")}
                 </span>
             </p>
             {mode === "sketch" && <canvas ref={canvas} width={520} height={260} className="sketch-canvas" />}
@@ -121,6 +136,7 @@ export function SketchPad({ mode, value, onChange }: { mode: "code" | "sketch"; 
                 placeholder={mode === "code" ? "def solve(...):" : "Client -> API: HTTPS\nAPI -> Queue\nQueue -> Worker -> Database"}
                 rows={mode === "code" ? 16 : 7}
             />
+            {children}
         </section>
     )
 }

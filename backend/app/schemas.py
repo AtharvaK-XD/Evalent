@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.domain import Interview, InterviewType, Level, Message, Report
+from app.domain import Interview, InterviewType, Level, Message, Report, Style
 from app.personas import DEFAULT_INTERVIEWER, InterviewerId
 from app.services.interviews import progress, reply_is_pending
 
@@ -11,6 +11,10 @@ MAX_ANSWER_CHARS = 4000
 MAX_JOB_DESCRIPTION_CHARS = 8000
 MAX_RESUME_CHARS = 12000
 MAX_CODE_CHARS = 8000
+MAX_PROJECT_CHARS = 20000
+
+QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=300)]
+Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{2,80}$")]
 
 Role = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
 AnswerText = Annotated[
@@ -29,6 +33,13 @@ class CreateInterviewIn(BaseModel):
     resume: str | None = Field(default=None, max_length=MAX_RESUME_CHARS)
     # Up to two more interviewers for a panel.
     panel: list[InterviewerId] = Field(default_factory=list, max_length=4)
+    style: Style = Style.STANDARD
+    # Notes, README or code of a project, for a project deep dive.
+    project: str | None = Field(default=None, max_length=MAX_PROJECT_CHARS)
+    # The candidate's own questions, asked instead of the bank's.
+    custom_questions: list[QuestionText] = Field(default_factory=list, max_length=10)
+    # Questions picked from the library, asked instead of the usual selection.
+    question_slugs: list[Slug] = Field(default_factory=list, max_length=10)
 
 
 class ResumeFileIn(BaseModel):
@@ -53,6 +64,10 @@ class DeliveryIn(BaseModel):
     fillers: int = Field(ge=0, le=5000)
     filler_words: dict[str, int] = Field(default_factory=dict, max_length=20)
     longest_pause: float = Field(default=0, ge=0, le=3600)
+    # Seconds of "thinking time" the candidate asked for before answering.
+    thinking: float = Field(default=0, ge=0, le=600)
+    # True when the interviewer cut in because the answer ran long.
+    cut_in: bool = False
 
 
 class AnswerIn(BaseModel):
@@ -75,6 +90,7 @@ class InterviewOut(BaseModel):
     duration: int
     interviewer: str
     panel: list[str] = []
+    style: str = "standard"
     has_resume: bool = False
     remembers_you: bool
     score: int | None = None
@@ -92,6 +108,7 @@ class InterviewOut(BaseModel):
             id=interview.id,
             interviewer=interview.interviewer,
             panel=interview.panel,
+            style=interview.options.get("style", "standard"),
             has_resume=bool(interview.resume),
             remembers_you=interview.memory is not None,
             score=score,
@@ -118,11 +135,16 @@ class MessageOut(BaseModel):
 class InterviewDetailOut(InterviewOut):
     messages: list[MessageOut]
     pending_reply: bool
+    # The question being asked now: its kind, and code for the editor.
+    current_question: dict | None = None
 
     @classmethod
-    def with_messages(cls, interview: Interview, messages: list[Message]) -> "InterviewDetailOut":
+    def with_messages(
+        cls, interview: Interview, messages: list[Message], current_question: dict | None = None
+    ) -> "InterviewDetailOut":
         return cls(
             **InterviewOut.of(interview).model_dump(),
+            current_question=current_question,
             messages=[
                 MessageOut(
                     id=m.id,
@@ -147,6 +169,11 @@ class QuestionReportOut(BaseModel):
     missed: list[str]
     comment: str
     better_answer: str
+    slug: str | None = None
+    topic: str | None = None
+    qtype: str | None = None
+    hints: int = 0
+    thinking_seconds: int = 0
 
 
 class ReportOut(BaseModel):
@@ -161,10 +188,25 @@ class ReportOut(BaseModel):
     created_at: datetime
     # Pace, fillers and pauses, when the answers were spoken in this browser.
     delivery: dict | None = None
+    type: str | None = None
+    # For a hiring loop: "hire" or "no_hire".
+    decision: str | None = None
+    # What the job description asks for that the resume does or does not show.
+    gaps: list[dict] | None = None
 
     @classmethod
-    def of(cls, report: Report, delivery: dict | None = None) -> "ReportOut":
+    def of(
+        cls,
+        report: Report,
+        delivery: dict | None = None,
+        interview: Interview | None = None,
+        gaps: list[dict] | None = None,
+    ) -> "ReportOut":
+        loop = interview is not None and interview.type is InterviewType.LOOP
         return cls(
+            type=interview.type.value if interview else None,
+            decision=("hire" if report.overall_score >= 65 else "no_hire") if loop else None,
+            gaps=gaps,
             interview_id=report.interview_id,
             overall_score=report.overall_score,
             verdict=report.verdict,
@@ -176,3 +218,21 @@ class ReportOut(BaseModel):
             created_at=report.created_at,
             delivery=delivery,
         )
+
+
+class HintOut(BaseModel):
+    hint: str
+    hints_left: int
+
+
+class SqlIn(BaseModel):
+    query: str = Field(max_length=4000)
+
+
+class GapsIn(BaseModel):
+    resume: str = Field(min_length=1, max_length=MAX_RESUME_CHARS)
+    job_description: str = Field(min_length=1, max_length=MAX_JOB_DESCRIPTION_CHARS)
+
+
+class ProjectFetchIn(BaseModel):
+    url: str = Field(max_length=300)

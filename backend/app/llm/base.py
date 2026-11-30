@@ -103,6 +103,10 @@ class AnswerAssessment(BaseModel):
         description="If one follow-up question would help the candidate show more, the single thing to "
         "probe, in a few words. Empty if the answer was strong or off topic."
     )
+    challenge: str = Field(
+        description="Only for a strong answer that takes a position: one claim or choice in it that a "
+        "reasonable expert could disagree with, in a few words. Empty otherwise.",
+    )
 
 
 @dataclass(frozen=True)

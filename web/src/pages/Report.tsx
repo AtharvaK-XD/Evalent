@@ -9,6 +9,7 @@ import { deleteRecordings, listRecordings, type Recording } from "../call/record
 import { getInterview, getReport, retryWeak, speechAudio, voiceConfig, type InterviewDetail, type Report } from "../lib/api"
 import { errorMessage, isSignedOut, Loading, Masthead, Notice, PageFoot, useRequireSignIn } from "../ui"
 import { useStageEffect } from "../world/Stage"
+import { GapList } from "./Setup"
 
 const VERDICT: Record<Report["verdict"], string> = {
     ready: "Ready for the real one",
@@ -198,6 +199,14 @@ export default function ReportPage() {
                                     {interview.role}, with {interviewer.name}
                                 </h1>
                                 <p className="summary-text">{report.summary}</p>
+                                {report.decision && (
+                                    <p className={`decision ${report.decision}`}>
+                                        The hiring team's decision: {report.decision === "hire" ? "Hire" : "No hire, this time"}
+                                    </p>
+                                )}
+                                <button type="button" className="textlink print-hide" onClick={() => window.print()}>
+                                    Save this feedback as a PDF
+                                </button>
                             </div>
                         </section>
 
@@ -269,12 +278,35 @@ export default function ReportPage() {
                                 ) : (
                                     <p className="delivery-tips">Clear pace, few fillers, answers of a good length. Keep it like that.</p>
                                 )}
+                                {(report.delivery.moments?.length ?? 0) > 0 && (
+                                    <div className="moments">
+                                        <h3>Moments to hear again</h3>
+                                        <ol>
+                                            {report.delivery.moments!.map((m) => (
+                                                <li key={m.answer}>
+                                                    <a href={m.question_number > 0 ? `#q-${m.question_number}` : "#q-intro"}>
+                                                        {m.question_number > 0 ? `Question ${m.question_number}` : "Your introduction"}
+                                                    </a>
+                                                    <span>{m.notes.join(". ")}.</span>
+                                                    <small>"{m.excerpt}…"</small>
+                                                </li>
+                                            ))}
+                                        </ol>
+                                    </div>
+                                )}
+                            </section>
+                        )}
+
+                        {report.gaps && report.gaps.length > 0 && (
+                            <section className="report-gaps">
+                                <h2 className="section-title">Your resume against the job</h2>
+                                <GapList gaps={report.gaps} />
                             </section>
                         )}
 
                         <h2 className="section-title">Question by question</h2>
                         {byQuestion(-1).length > 0 && (
-                            <div className="q-report intro">
+                            <div className="q-report intro" id="q-intro">
                                 <h3>Your introduction</h3>
                                 {byQuestion(-1).map((r) => (
                                     <Player key={r.key} recording={r} />
@@ -282,7 +314,7 @@ export default function ReportPage() {
                             </div>
                         )}
                         {report.questions.map((q) => (
-                            <article key={q.number} className="q-report">
+                            <article key={q.number} className="q-report" id={`q-${q.number}`}>
                                 <header>
                                     <span className="q-number">{q.number}</span>
                                     <h3>{q.question}</h3>
@@ -301,6 +333,12 @@ export default function ReportPage() {
                                 {byQuestion(q.number - 1).map((r) => (
                                     <Player key={r.key} recording={r} />
                                 ))}
+                                {(q.hints > 0 || q.thinking_seconds > 0) && (
+                                    <p className="q-aids">
+                                        {q.hints > 0 && `You used ${q.hints === 1 ? "a hint" : `${q.hints} hints`}. `}
+                                        {q.thinking_seconds > 0 && `You took ${q.thinking_seconds} seconds to think first.`}
+                                    </p>
+                                )}
                                 {q.comment && <p className="q-comment">{q.comment}</p>}
                                 <div className="q-points">
                                     {q.covered.length > 0 && (
@@ -331,10 +369,15 @@ export default function ReportPage() {
                                         <HearIt text={q.better_answer} avatar={interviewer} />
                                     </details>
                                 )}
+                                {q.slug && !q.slug.startsWith("custom-") && (
+                                    <Link className="textlink print-hide" to={`/practice?compare=${encodeURIComponent(q.slug)}`}>
+                                        Compare all your answers to this question
+                                    </Link>
+                                )}
                             </article>
                         ))}
 
-                        <div className="last-call">
+                        <div className="last-call print-hide">
                             <p>Again, with {interviewer.name}? They'll remember this one.</p>
                             <div className="row-links">
                                 <Link to={`/setup?with=${interviewer.id}`} className="button solid">

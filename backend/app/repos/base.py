@@ -9,6 +9,12 @@ class Repository(Protocol):
 
     async def list_questions(self, roles: list[str]) -> list[Question]: ...
 
+    async def questions_by_slugs(self, slugs: list[str]) -> list[Question]: ...
+
+    async def delete_user_data(self, user_id: str) -> int:
+        """Delete the user's interviews (with messages and reports) and their own questions.
+        Returns how many interviews were deleted."""
+
     async def create_interview(self, interview: Interview, question_ids: list[str]) -> None: ...
 
     async def get_interview(self, interview_id: str, user_id: str) -> Interview | None:

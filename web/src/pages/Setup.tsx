@@ -3,10 +3,41 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 import { AVATARS, avatarById, saveAvatar, savedAvatar } from "../call/avatars"
 import { ARRIVALS, saveArrival, savedArrival } from "../world/shots"
 import { useStageEffect } from "../world/Stage"
-import { createInterview, extractResume, type InterviewType, type Level } from "../lib/api"
-import { errorMessage, isSignedOut, LEVEL_LABELS, Loading, Masthead, Notice, PageFoot, TYPE_LABELS, useRequireSignIn } from "../ui"
+import { ACCENTS, saveAccent, savedAccent } from "../call/listener"
+import {
+    createInterview,
+    extractResume,
+    fetchProject,
+    resumeGaps,
+    savedRole,
+    type Gap,
+    type InterviewType,
+    type Level,
+    type Style,
+} from "../lib/api"
+import {
+    errorMessage,
+    isSignedOut,
+    LEVEL_LABELS,
+    Loading,
+    Masthead,
+    Notice,
+    PageFoot,
+    STYLE_LABELS,
+    TYPE_LABELS,
+    useRequireSignIn,
+} from "../ui"
 
-const ROLES = ["AI Engineer", "ML Engineer", "Frontend Developer", "Backend Developer", "Data Analyst", "Product Manager"]
+const ROLES = [
+    "AI Engineer",
+    "ML Engineer",
+    "Frontend Developer",
+    "Backend Developer",
+    "Data Analyst",
+    "Product Manager",
+    "Product Designer",
+    "Campus placement",
+]
 const CUSTOM = "custom"
 type Duration = 15 | 30 | 45
 
@@ -16,6 +47,19 @@ const TYPE_NOTES: Record<InterviewType, string> = {
     mixed: "A bit of both",
     system_design: "Designing a system out loud",
     coding: "Write code, explain it out loud",
+    debugging: "Find and fix bugs in real code",
+    sql: "Queries on a sample database",
+    project: "Questions about your own project",
+    hr: "Motivation, fit and salary",
+    intro: "Practise your opening, three times",
+    loop: "Screening, technical, design and HR",
+}
+
+const STYLE_NOTES: Record<Style, string> = {
+    standard: "As the interviewer usually is",
+    friendly: "Warm and encouraging",
+    strict: "Cool, exact, presses on gaps",
+    rapid: "Short questions, quick answers",
 }
 
 const DURATION_NOTES: Record<Duration, string> = { 15: "5 questions", 30: "7 questions", 45: "10 questions" }
@@ -26,11 +70,12 @@ function Choices<T extends string | number>(props: {
     options: readonly (readonly [T, string, string?])[]
     value: T
     onChange: (value: T) => void
+    columns?: number
 }) {
     return (
         <fieldset className="field">
             <legend>{props.legend}</legend>
-            <div className="choices" style={{ "--n": props.options.length } as React.CSSProperties}>
+            <div className="choices" style={{ "--n": props.columns ?? props.options.length } as React.CSSProperties}>
                 {props.options.map(([value, label, note]) => (
                     <label key={value}>
                         <input type="radio" name={props.name} checked={props.value === value} onChange={() => props.onChange(value)} />
@@ -50,12 +95,26 @@ export default function Setup() {
     const [interviewer, setInterviewer] = React.useState(() =>
         params.get("with") ? avatarById(params.get("with")) : savedAvatar(),
     )
-    const [role, setRole] = React.useState(ROLES[0])
+    const [role, setRole] = React.useState(() => {
+        const last = savedRole()
+        return params.get("role") ?? (last && ROLES.includes(last) ? last : ROLES[0])
+    })
     // The camera crosses the floor to whoever you pick.
     useStageEffect((w) => w.frame(interviewer, window.innerWidth > 1100 ? 0.31 : 0.18), [interviewer.id])
     const [customRole, setCustomRole] = React.useState("")
     const [level, setLevel] = React.useState<Level>("junior")
-    const [type, setType] = React.useState<InterviewType>("mixed")
+    const [type, setType] = React.useState<InterviewType>(() => {
+        const asked = params.get("type")
+        return asked && asked in TYPE_LABELS ? (asked as InterviewType) : "mixed"
+    })
+    const [style, setStyle] = React.useState<Style>("standard")
+    const [accent, setAccent] = React.useState(savedAccent)
+    const [project, setProject] = React.useState("")
+    const [projectLink, setProjectLink] = React.useState("")
+    const [fetching, setFetching] = React.useState(false)
+    const [ownQuestions, setOwnQuestions] = React.useState("")
+    const [gaps, setGaps] = React.useState<Gap[] | null>(null)
+    const [checking, setChecking] = React.useState(false)
     const [duration, setDuration] = React.useState<Duration>(30)
     const [jobDescription, setJobDescription] = React.useState("")
     const [arrival, setArrival] = React.useState(savedArrival)
@@ -68,6 +127,12 @@ export default function Setup() {
     if (!ready) return <Loading problem={problem} />
 
     const roleName = role === CUSTOM ? customRole.trim() : role
+    const custom = ownQuestions
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length >= 8)
+        .slice(0, 10)
+    const needsProject = type === "project" && !project.trim()
 
     async function submit(event: React.FormEvent) {
         event.preventDefault()
@@ -83,8 +148,12 @@ export default function Setup() {
                 interviewer: interviewer.id,
                 resume: resume.trim() || undefined,
                 panel: panel.filter((p) => p !== interviewer.id),
+                style,
+                project: type === "project" ? project.trim() || undefined : undefined,
+                custom_questions: custom.length ? custom : undefined,
             })
             saveAvatar(interviewer)
+            localStorage.setItem("evalent.role", roleName)
             navigate(`/interview/${interview.id}`)
         } catch (reason) {
             if (isSignedOut(reason)) navigate("/login")
@@ -167,9 +236,57 @@ export default function Setup() {
                         <Choices<InterviewType>
                             legend="Interview type"
                             name="type"
+                            columns={3}
                             options={(Object.keys(TYPE_LABELS) as InterviewType[]).map((key) => [key, TYPE_LABELS[key], TYPE_NOTES[key]] as const)}
                             value={type}
                             onChange={setType}
+                        />
+                        {type === "project" && (
+                            <div className="field">
+                                <label htmlFor="project">Your project</label>
+                                <div className="inline-fetch">
+                                    <input
+                                        type="url"
+                                        placeholder="https://github.com/you/your-project"
+                                        aria-label="Public GitHub link"
+                                        value={projectLink}
+                                        onChange={(e) => setProjectLink(e.target.value)}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="textlink"
+                                        disabled={fetching || !projectLink.trim()}
+                                        onClick={async () => {
+                                            setFetching(true)
+                                            setError(null)
+                                            try {
+                                                setProject((await fetchProject(projectLink.trim())).text)
+                                            } catch (reason) {
+                                                setError(errorMessage(reason))
+                                            } finally {
+                                                setFetching(false)
+                                            }
+                                        }}
+                                    >
+                                        {fetching ? "Reading it…" : "Read it from GitHub"}
+                                    </button>
+                                </div>
+                                <textarea
+                                    id="project"
+                                    maxLength={20000}
+                                    placeholder="Or paste the README, your notes or key code. The interviewer asks about this project only."
+                                    value={project}
+                                    onChange={(e) => setProject(e.target.value)}
+                                />
+                            </div>
+                        )}
+                        <Choices<Style>
+                            legend="Interviewer style"
+                            name="style"
+                            columns={4}
+                            options={(Object.keys(STYLE_LABELS) as Style[]).map((key) => [key, STYLE_LABELS[key], STYLE_NOTES[key]] as const)}
+                            value={style}
+                            onChange={setStyle}
                         />
                         <Choices<Duration>
                             legend="Length"
@@ -227,8 +344,59 @@ export default function Setup() {
                                 maxLength={8000}
                                 placeholder="Paste the advert. The interviewer reads it before you join."
                                 value={jobDescription}
-                                onChange={(e) => setJobDescription(e.target.value)}
+                                onChange={(e) => {
+                                    setJobDescription(e.target.value)
+                                    setGaps(null)
+                                }}
                             />
+                            {resume.trim() && jobDescription.trim() && (
+                                <button
+                                    type="button"
+                                    className="textlink"
+                                    disabled={checking}
+                                    onClick={async () => {
+                                        setChecking(true)
+                                        setError(null)
+                                        try {
+                                            setGaps(await resumeGaps(resume, jobDescription))
+                                        } catch (reason) {
+                                            setError(errorMessage(reason))
+                                        } finally {
+                                            setChecking(false)
+                                        }
+                                    }}
+                                >
+                                    {checking ? "Comparing…" : "What does the job ask for that my resume doesn't show?"}
+                                </button>
+                            )}
+                            {gaps && <GapList gaps={gaps} />}
+                        </div>
+                        <div className="field">
+                            <label htmlFor="own">Your own questions (optional)</label>
+                            <textarea
+                                id="own"
+                                maxLength={3000}
+                                placeholder="One per line, up to ten. If you add any, the interviewer asks these instead."
+                                value={ownQuestions}
+                                onChange={(e) => setOwnQuestions(e.target.value)}
+                            />
+                        </div>
+                        <div className="field">
+                            <label htmlFor="accent">Your accent, for speech recognition</label>
+                            <select
+                                id="accent"
+                                value={accent}
+                                onChange={(e) => {
+                                    setAccent(e.target.value)
+                                    saveAccent(e.target.value)
+                                }}
+                            >
+                                {ACCENTS.map(([code, name]) => (
+                                    <option key={code} value={code}>
+                                        {name}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
                         {error && <Notice kind="error">{error}</Notice>}
                     </form>
@@ -249,6 +417,8 @@ export default function Setup() {
                                 <dd>{LEVEL_LABELS[level]}</dd>
                                 <dt>Type</dt>
                                 <dd>{TYPE_LABELS[type]}</dd>
+                                <dt>Style</dt>
+                                <dd>{STYLE_LABELS[style]}</dd>
                                 <dt>Length</dt>
                                 <dd>
                                     {duration} minutes · {DURATION_NOTES[duration]}
@@ -268,16 +438,53 @@ export default function Setup() {
                                 <dd>{ARRIVALS.find((a) => a.kind === arrival)?.label}</dd>
                                 <dt>Brief</dt>
                                 <dd>{jobDescription.trim() ? "Job description attached" : "None"}</dd>
+                                {custom.length > 0 && (
+                                    <>
+                                        <dt>Questions</dt>
+                                        <dd>
+                                            Your own {custom.length === 1 ? "question" : `${custom.length} questions`}
+                                        </dd>
+                                    </>
+                                )}
                             </dl>
                         </div>
-                        <button className="button solid" type="submit" form="booking" disabled={busy || !roleName}>
+                        <button className="button solid" type="submit" form="booking" disabled={busy || !roleName || needsProject}>
                             {busy ? "Preparing the room…" : "Go to the waiting room"} <span className="arrow">→</span>
                         </button>
-                        <p className="hint">The clock starts when you join the call, not before.</p>
+                        <p className="hint">
+                            {needsProject ? "Add your project first." : "The clock starts when you join the call, not before."}
+                        </p>
                     </aside>
                 </div>
             </main>
             <PageFoot />
+        </div>
+    )
+}
+
+/** Requirements from the job description, and whether the resume shows each. */
+export function GapList({ gaps }: { gaps: Gap[] }) {
+    if (!gaps.length) return <p className="hint">No clear requirements were found in that job description.</p>
+    const missing = gaps.filter((g) => !g.shown)
+    return (
+        <div className="gaps">
+            <p className="hint">
+                {missing.length
+                    ? `Your resume doesn't clearly show ${missing.length} of ${gaps.length} things the job asks for. Expect questions on these.`
+                    : "Your resume touches on everything the job asks for."}
+            </p>
+            <ul>
+                {gaps.map((g) => (
+                    <li key={g.requirement} className={g.shown ? "shown" : "missing"}>
+                        <span>{g.requirement}</span>
+                        {g.shown ? (
+                            <small>Shown: {g.evidence}</small>
+                        ) : (
+                            g.missing_words.length > 0 && <small>Not mentioned: {g.missing_words.join(", ")}</small>
+                        )}
+                    </li>
+                ))}
+            </ul>
         </div>
     )
 }

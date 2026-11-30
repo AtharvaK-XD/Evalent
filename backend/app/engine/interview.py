@@ -15,10 +15,14 @@ class MoveKind(StrEnum):
     WARMUP = "warmup"
     ASK = "ask"
     FOLLOW_UP = "follow_up"
+    # Politely disagree with part of a strong answer, to see how the candidate defends it.
+    CHALLENGE = "challenge"
     CLOSE = "close"
 
 
 MAX_FOLLOW_UPS = 1
+# Push back at most this many times in one interview, so it stays a surprise.
+MAX_CHALLENGES = 1
 # A follow-up is only asked if this much time is left for each question still to come.
 SECONDS_PER_QUESTION = 75
 
@@ -37,23 +41,30 @@ def start(state: InterviewState, duration_minutes: int, now: datetime) -> tuple[
 
 
 def advance(
-    state: InterviewState, now: datetime, follow_up: str | None = None
+    state: InterviewState, now: datetime, follow_up: str | None = None, challenge: str | None = None
 ) -> tuple[Move, InterviewState]:
     """Decide what follows the candidate's latest answer or skip.
 
-    follow_up names what a vague or partial answer left out; it becomes a follow-up question
-    when none has been asked on this question yet and there is time.
+    follow_up names what a vague or partial answer left out; challenge names a claim in a strong
+    answer worth pushing back on. Either becomes one extra question on this question when none
+    has been asked yet and there is time; a challenge happens at most MAX_CHALLENGES times.
     """
     if state.deadline is not None and now >= state.deadline:
         return Move(MoveKind.CLOSE, state.question_index, "time_up"), state
-    if follow_up and state.question_index >= 0 and state.follow_ups < MAX_FOLLOW_UPS:
+    if (follow_up or challenge) and state.question_index >= 0 and state.follow_ups < MAX_FOLLOW_UPS:
         still_to_ask = state.total_questions - state.question_index - 1
         left = None if state.deadline is None else (state.deadline - now).total_seconds()
         if left is None or left > SECONDS_PER_QUESTION * (still_to_ask + 1):
-            return (
-                Move(MoveKind.FOLLOW_UP, state.question_index, follow_up),
-                replace(state, follow_ups=state.follow_ups + 1),
-            )
+            if follow_up:
+                return (
+                    Move(MoveKind.FOLLOW_UP, state.question_index, follow_up),
+                    replace(state, follow_ups=state.follow_ups + 1),
+                )
+            if challenge and state.challenges < MAX_CHALLENGES:
+                return (
+                    Move(MoveKind.CHALLENGE, state.question_index, challenge),
+                    replace(state, follow_ups=state.follow_ups + 1, challenges=state.challenges + 1),
+                )
     next_index = state.question_index + 1
     if next_index >= state.total_questions:
         return Move(MoveKind.CLOSE, state.question_index, "questions_done"), state

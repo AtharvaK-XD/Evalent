@@ -9,6 +9,19 @@ export const TYPE_LABELS = {
     mixed: "Mixed",
     system_design: "System design",
     coding: "Coding",
+    debugging: "Debugging",
+    sql: "SQL",
+    project: "Project deep dive",
+    hr: "HR and salary",
+    intro: "Tell me about yourself",
+    loop: "Full hiring loop",
+} as const
+
+export const STYLE_LABELS = {
+    standard: "Standard",
+    friendly: "Friendly",
+    strict: "Strict",
+    rapid: "Rapid-fire",
 } as const
 
 export const LEVEL_LABELS = { intern: "Intern", junior: "Junior", mid: "Mid-level", senior: "Senior" } as const
@@ -45,6 +58,9 @@ export function Masthead({ signedIn = false }: { signedIn?: boolean }) {
                 <nav aria-label="Main">
                     {signedIn ? (
                         <>
+                            <Link to="/practice" className="hide-small">
+                                Practice
+                            </Link>
                             <Link to="/history" className="hide-small">
                                 My interviews
                             </Link>
@@ -81,7 +97,12 @@ export function PageFoot() {
         <footer className="page-foot">
             <div className="wrap">
                 <span>Evalent · practice interviews</span>
-                <span>The interviewer is an AI. Treat its judgement as practice, not a verdict.</span>
+                <span>
+                    The interviewer is an AI. Treat its judgement as practice, not a verdict.{" "}
+                    <button type="button" className="textlink" onClick={() => window.dispatchEvent(new Event("evalent:photo"))}>
+                        Photo mode (P)
+                    </button>
+                </span>
             </div>
         </footer>
     )

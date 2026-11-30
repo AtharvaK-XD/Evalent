@@ -10,6 +10,7 @@
 //   - shooting stars now and then, drifting dust near the room
 
 import * as THREE from "three"
+import { aurora, PassingStation } from "./extras"
 import type { Space } from "./assets"
 
 export interface Lights {
@@ -181,6 +182,15 @@ function rand(seed: number) {
     }
 }
 
+export type Lighting = "live" | "sunrise" | "day" | "sunset" | "night"
+
+const LIGHTING_PHASES: Record<Exclude<Lighting, "live">, number> = {
+    sunrise: 0.93,
+    day: 0.25,
+    sunset: 0.57,
+    night: 0.75,
+}
+
 export class Sky {
     readonly group = new THREE.Group()
     /** 0 at night (the station in Earth's shadow), 1 in full sunlight. */
@@ -243,6 +253,10 @@ export class Sky {
     private wanted = new THREE.Quaternion()
     private random = rand(23)
     private moonHome: THREE.Vector3
+    private station: PassingStation
+    private aurora: ReturnType<typeof aurora>
+    /** A chosen time of day holds the sun there; null lets the orbit run. */
+    private pinned: number | null = null
 
     constructor(private lights: Lights) {
         const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 40), this.skyMaterial)
@@ -262,6 +276,10 @@ export class Sky {
         this.earth.group.position.set(-20, -300, -560)
         this.earth.group.rotation.set(0.35, 0, 0.2)
         this.group.add(this.earth.group)
+        this.aurora = aurora(200)
+        this.earth.group.add(this.aurora.mesh)
+        this.station = new PassingStation(rand(41))
+        this.group.add(this.station.group)
 
         // The sun itself: a bright disc (bloom turns it into glare).
         const c = document.createElement("canvas")
@@ -341,8 +359,24 @@ export class Sky {
         this.wanted.setFromUnitVectors(home, target)
     }
 
+    /**
+     * Hold the light at a time of day, or let the orbit run ("live"). Phases follow the sun's path
+     * in update(): sunrise low on one horizon, midday overhead, sunset low on the other, night
+     * in Earth's shadow.
+     */
+    setLighting(kind: Lighting) {
+        this.pinned = kind === "live" ? null : LIGHTING_PHASES[kind]
+    }
+
     update(dt: number, t: number, camera: THREE.Camera) {
-        this.phase = (this.phase + dt / this.period) % 1
+        if (this.pinned === null) {
+            this.phase = (this.phase + dt / this.period) % 1
+        } else {
+            // Ease the long way round as the sun would, never jumping.
+            let delta = (this.pinned - this.phase + 1) % 1
+            if (delta > 0.5) delta -= 1
+            this.phase = (this.phase + delta * (1 - Math.exp(-0.8 * dt)) + 1) % 1
+        }
         // The sun's path: up from one horizon, over, and down behind Earth for a shorter night.
         const angle = this.phase * Math.PI * 2
         const elevation = Math.sin(angle) * 0.85 + 0.42
@@ -368,6 +402,9 @@ export class Sky {
         this.earth.uniforms.time.value = t
         this.earth.ball.rotation.y = t * 0.004
         this.moon.rotation.y = -1.9 + t * 0.004
+        this.station.update(t)
+        this.aurora.uniforms.time.value = t
+        this.aurora.uniforms.strength.value = 1 - this.daylight
         this.sunDisc.position.copy(camera.position).addScaledVector(sun, 820)
         this.sunDisc.material.opacity = this.daylight
         this.motes.rotation.y = t * 0.006

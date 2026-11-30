@@ -4,7 +4,19 @@ import { getAccessToken } from "./auth"
 import { CONFIG } from "./config"
 
 export type Level = "intern" | "junior" | "mid" | "senior"
-export type InterviewType = "technical" | "behavioural" | "mixed" | "system_design" | "coding"
+export type InterviewType =
+    | "technical"
+    | "behavioural"
+    | "mixed"
+    | "system_design"
+    | "coding"
+    | "debugging"
+    | "sql"
+    | "project"
+    | "hr"
+    | "intro"
+    | "loop"
+export type Style = "standard" | "friendly" | "strict" | "rapid"
 export type Status = "created" | "in_progress" | "completed"
 
 export interface Progress {
@@ -24,6 +36,7 @@ export interface Interview extends Progress {
     interviewer: string
     /** Other interviewers on a panel. */
     panel: string[]
+    style: Style
     has_resume: boolean
     /** This interviewer has met the candidate before. */
     remembers_you: boolean
@@ -44,9 +57,22 @@ export interface Message {
     created_at: string
 }
 
+/** The question being asked now. */
+export interface QuestionInfo {
+    index: number
+    qtype: string
+    topic: string
+    /** The editor opens for coding, debugging and SQL questions. */
+    editor: boolean
+    /** Broken code or the SQL tables, shown in the editor. */
+    code: string | null
+    hints_left: number
+}
+
 export interface InterviewDetail extends Interview {
     messages: Message[]
     pending_reply: boolean
+    current_question: QuestionInfo | null
 }
 
 export interface NewInterview {
@@ -58,6 +84,10 @@ export interface NewInterview {
     interviewer?: string
     resume?: string
     panel?: string[]
+    style?: Style
+    project?: string
+    custom_questions?: string[]
+    question_slugs?: string[]
 }
 
 /** How an answer was spoken, measured in the browser. */
@@ -67,6 +97,18 @@ export interface Delivery {
     fillers: number
     filler_words: Record<string, number>
     longest_pause: number
+    /** Seconds of thinking time asked for before answering. */
+    thinking?: number
+    /** The interviewer cut in because the answer ran long. */
+    cut_in?: boolean
+}
+
+export interface Moment {
+    /** Which answer (1 = the first thing the candidate said after the greeting). */
+    answer: number
+    question_number: number
+    notes: string[]
+    excerpt: string
 }
 
 export interface DeliveryReport {
@@ -79,6 +121,7 @@ export interface DeliveryReport {
     short_answers: number
     longest_pause: number
     tips: string[]
+    moments?: Moment[]
 }
 
 export interface QuestionReport {
@@ -90,6 +133,18 @@ export interface QuestionReport {
     missed: string[]
     comment: string
     better_answer: string
+    slug: string | null
+    topic: string | null
+    qtype: string | null
+    hints: number
+    thinking_seconds: number
+}
+
+export interface Gap {
+    requirement: string
+    shown: boolean
+    evidence: string
+    missing_words: string[]
 }
 
 export interface Report {
@@ -103,6 +158,65 @@ export interface Report {
     study_topics: string[]
     created_at: string
     delivery: DeliveryReport | null
+    type: InterviewType | null
+    /** A hiring loop ends in a decision. */
+    decision: "hire" | "no_hire" | null
+    gaps: Gap[] | null
+}
+
+/** A question as the library shows it: never the interviewer's notes. */
+export interface LibraryQuestion {
+    slug: string
+    text: string
+    qtype: string
+    topic: string
+    difficulty: string
+    role: string
+}
+
+export interface Daily {
+    question: LibraryQuestion | null
+    done_today: boolean
+    streak: number
+}
+
+export interface Overview {
+    role: string
+    readiness: number | null
+    label: string
+    interviews_counted: number
+    trend: number[]
+    plan: { topic: string; average: number; questions: LibraryQuestion[] }[]
+    study_topics: string[]
+    streak: number
+}
+
+export interface Attempts {
+    slug: string
+    question: string | null
+    attempts: { interview_id: string; date: string; interviewer: string; answer: string; score: number | null; comment: string }[]
+}
+
+export interface SqlResult {
+    columns: string[]
+    rows: (string | number | null)[][]
+    truncated: boolean
+    error: string | null
+}
+
+export interface EvalItem {
+    id: string
+    question: string
+    rubric_points: string[]
+    answer: string
+    human_score: number | null
+}
+
+export interface EvalResult {
+    model: string
+    at: string
+    metrics: { n: number; mae?: number; pearson?: number | null; spearman?: number | null; within_one?: number; mean_human?: number; mean_model?: number }
+    rows: { id: string; human: number; model: number }[]
 }
 
 export interface CallSummary {
@@ -172,6 +286,28 @@ export const endInterview = (id: string) =>
 export const retryWeak = (id: string) =>
     json<Interview>(`/interviews/${encodeURIComponent(id)}/retry-weak`, undefined, "POST")
 export const adminMetrics = () => json<Metrics>("/admin/metrics")
+export const askHint = (id: string) =>
+    json<{ hint: string; hints_left: number }>(`/interviews/${encodeURIComponent(id)}/hint`, undefined, "POST")
+
+const roleQuery = (role: string) => `?role=${encodeURIComponent(role || "general")}`
+export const questionLibrary = (role: string) => json<LibraryQuestion[]>(`/questions/library${roleQuery(role)}`)
+export const dailyQuestion = (role: string) => json<Daily>(`/practice/daily${roleQuery(role)}`)
+export const practiceOverview = (role: string) => json<Overview>(`/practice/overview${roleQuery(role)}`)
+export const questionAttempts = (slug: string) => json<Attempts>(`/practice/attempts/${encodeURIComponent(slug)}`)
+export const resumeGaps = (resume: string, job_description: string) =>
+    json<Gap[]>("/resumes/gaps", { resume, job_description })
+export const runSql = (query: string) => json<SqlResult>("/sql/run", { query })
+export const fetchProject = (url: string) => json<{ text: string }>("/projects/fetch", { url })
+export const deleteMyData = () => json<{ deleted_interviews: number }>("/me/data", undefined, "DELETE")
+export const evalSet = () => json<{ items: EvalItem[]; last: EvalResult | null }>("/admin/eval")
+export const saveEvalLabels = (labels: Record<string, number | null>) =>
+    json<{ labelled: number; total: number }>("/admin/eval/labels", { labels })
+export const runEval = () => json<EvalResult>("/admin/eval/run", undefined, "POST")
+
+/** The role the candidate last practised for, remembered in this browser. */
+export function savedRole(): string {
+    return localStorage.getItem("evalent.role") || ""
+}
 
 /** Reads a resume file (PDF, .txt or .md) as text for the candidate to check. Nothing is stored. */
 export async function extractResume(file: File): Promise<string> {
@@ -195,6 +331,8 @@ export interface TurnHandlers {
     onDone: (message: { message_id: string; content: string }) => void
     /** Who is about to speak (the lead, or a panelist). */
     onSpeaker?: (id: string) => void
+    /** A new question: its kind, and code for the editor. */
+    onQuestion?: (info: QuestionInfo) => void
 }
 
 /** Runs one interviewer turn, reading the reply as it streams in. Throws ApiError on failure. */
@@ -225,6 +363,7 @@ export async function runTurn(id: string, action: TurnAction, handlers: TurnHand
                 else if (name === "token") handlers.onToken(data.text)
                 else if (name === "reset") handlers.onReset()
                 else if (name === "speaker") handlers.onSpeaker?.(data.id)
+                else if (name === "question") handlers.onQuestion?.(data)
                 else if (name === "done") {
                     finished = true
                     handlers.onDone(data)

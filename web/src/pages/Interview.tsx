@@ -7,6 +7,7 @@
 import * as React from "react"
 import { measureDelivery } from "../call/delivery"
 import { SketchPad } from "../call/SketchPad"
+import { CodeRunner } from "../call/CodeRunner"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { AVATARS, avatarById, saveAvatar, savedAvatar, type Avatar } from "../call/avatars"
 import { canListen, Listener } from "../call/listener"
@@ -14,6 +15,7 @@ import { AnswerRecorder, keepRecordings, saveRecording, setKeepRecordings } from
 import { ACOUSTICS, RoomSound, saveSound, savedSound, type Acoustics, type SoundSettings } from "../call/roomSound"
 import { AudioPresenter, BrowserPresenter, type Presenter, type PresenterEvents, type PresenterKind } from "../call/presenters"
 import {
+    askHint,
     endInterview,
     getInterview,
     newMessageId,
@@ -23,10 +25,11 @@ import {
     type InterviewDetail,
     type Message,
     type Progress,
+    type QuestionInfo,
     type TurnAction,
 } from "../lib/api"
 import { SentenceSplitter } from "../lib/sentences"
-import { useStage } from "../world/Stage"
+import { LIGHTING, saveLighting, savedLighting, useStage } from "../world/Stage"
 import { CameraIcon, CameraOffIcon, CaptionsIcon, errorMessage, isSignedOut, Loading, MicIcon, Notice, TranscriptIcon, useRequireSignIn } from "../ui"
 
 type Phase = "lobby" | "arriving" | "connecting" | "live" | "ended"
@@ -35,6 +38,10 @@ const MAX_ANSWER = 4000
 const SILENCE_MS = 2800
 /** Leaving full screen this many times is allowed with a warning; once more ends the interview. */
 const WARNINGS = 3
+/** Thinking time a candidate can ask for before answering. */
+const THINK_SECONDS = 30
+/** After this long, the interviewer politely cuts in (rapid-fire interviews sooner). */
+const CUT_IN_SECONDS: Record<string, number> = { rapid: 60, strict: 120, friendly: 180, standard: 150 }
 
 function clock(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
@@ -161,6 +168,7 @@ export default function Interview() {
     const [speaking, setSpeaking] = React.useState(false)
     const [caption, setCaption] = React.useState("")
     const [captionsOn, setCaptionsOn] = React.useState(true)
+    const [lighting, setLighting] = React.useState(savedLighting)
     const [panelOpen, setPanelOpen] = React.useState(false)
     const { world, ready: floorReady } = useStage()
     // Who is talking now: the lead, or a panelist.
@@ -170,6 +178,15 @@ export default function Interview() {
     const [work, setWork] = React.useState("")
     const workRef = React.useRef("")
     workRef.current = work
+    // The question being asked now, hints, thinking time and cutting in on long answers.
+    const [question, setQuestion] = React.useState<QuestionInfo | null>(null)
+    const questionInfoRef = React.useRef<QuestionInfo | null>(null)
+    questionInfoRef.current = question
+    const [hint, setHint] = React.useState<string | null>(null)
+    const [thinkingLeft, setThinkingLeft] = React.useState(0)
+    const thinkingUntil = React.useRef(0)
+    const thoughtFor = React.useRef(0)
+    const cutIn = React.useRef(false)
 
     const [listening, setListening] = React.useState(false)
     const [heard, setHeard] = React.useState("")
@@ -189,6 +206,8 @@ export default function Interview() {
     const questionRef = React.useRef(-1)
     const listener = React.useRef<Listener | null>(null)
     const statusRef = React.useRef(interview?.status)
+    const interviewRef = React.useRef(interview)
+    interviewRef.current = interview
     const phaseRef = React.useRef(phase)
     const heardAt = React.useRef(0)
     const heardRef = React.useRef("")
@@ -213,6 +232,8 @@ export default function Interview() {
                 setMessages(fresh.messages)
                 setServerSeconds(fresh.remaining_seconds)
                 setOwed(fresh.pending_reply)
+                setQuestion(fresh.current_question)
+                if (fresh.current_question?.editor && fresh.current_question.code) setWork(fresh.current_question.code)
                 if (fresh.status === "completed") setPhase("ended")
             })
             .catch((reason) => {
@@ -313,14 +334,30 @@ export default function Interview() {
         return text || heardRef.current
     }
 
-    // The pause detector: once something was said, silence for SILENCE_MS sends it.
+    // The pause detector: once something was said, silence for SILENCE_MS sends it. During thinking
+    // time it waits; and an answer that runs far too long gets a polite interruption.
     React.useEffect(() => {
         if (!listening) return
         const timer = window.setInterval(() => {
+            const now = performance.now()
+            if (thinkingUntil.current > now) {
+                setThinkingLeft(Math.ceil((thinkingUntil.current - now) / 1000))
+                if (!heardRef.current) return setQuietFor(0)
+            } else if (thinkingUntil.current) {
+                thinkingUntil.current = 0
+                setThinkingLeft(0)
+            }
+            const info = questionInfoRef.current
+            const limit = CUT_IN_SECONDS[interviewRef.current?.style ?? "standard"] ?? 150
+            const spoken = listener.current?.timing().seconds ?? 0
+            if (heardRef.current && !info?.editor && interviewRef.current?.type !== "system_design" && spoken > limit) {
+                cutIn.current = true
+                return finishAnswer()
+            }
             if (!heardRef.current || !heardAt.current) return setQuietFor(0)
-            const quiet = performance.now() - heardAt.current
+            const quiet = now - heardAt.current
             setQuietFor(Math.min(1, quiet / SILENCE_MS))
-            if (quiet >= SILENCE_MS) finishAnswer()
+            if (quiet >= SILENCE_MS && thinkingUntil.current <= now) finishAnswer()
         }, 120)
         return () => window.clearInterval(timer)
         // finishAnswer reads refs; restarting the timer on every render is not needed.
@@ -356,6 +393,11 @@ export default function Interview() {
                     const lineup = panelOf(interview)
                     const variant = lineup.filter((a) => a.voice === next.voice).findIndex((a) => a.id === next.id)
                     voice.setVoice(next.voice, Math.max(0, variant))
+                },
+                onQuestion: (info) => {
+                    setQuestion(info)
+                    setHint(null)
+                    if (info.editor) setWork(info.code ?? "")
                 },
                 onToken: (text) => splitter.push(text).forEach((sentence) => voice.say(sentence)),
                 onReset: () => {
@@ -405,6 +447,7 @@ export default function Interview() {
             setMessages(fresh.messages)
             setServerSeconds(fresh.remaining_seconds)
             setOwed(fresh.pending_reply)
+            setQuestion(fresh.current_question)
             const last = fresh.messages[fresh.messages.length - 1]
             const saved = fresh.pending_reply && last?.content === unsent
             if (unsent && !saved) {
@@ -432,7 +475,16 @@ export default function Interview() {
             { id: clientId, sender: "candidate", content: text, question_index: 0, speaker: null, created_at: new Date().toISOString() },
         ])
         world?.acknowledge(speakerRef.current)
-        const delivery = measureDelivery(text, timingRef.current.seconds, timingRef.current.longestPause)
+        const delivery = {
+            ...measureDelivery(text, timingRef.current.seconds, timingRef.current.longestPause),
+            thinking: Math.round(thoughtFor.current),
+            cut_in: cutIn.current,
+        }
+        thoughtFor.current = 0
+        cutIn.current = false
+        thinkingUntil.current = 0
+        setThinkingLeft(0)
+        setHint(null)
         const code = workRef.current.trim() ? workRef.current : undefined
         const ok = await turn({ kind: "answer", content: text, client_message_id: clientId, delivery, code })
         sending.current = false
@@ -496,6 +548,8 @@ export default function Interview() {
         if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
         setEndReason(reason)
         setAway(false)
+        // A goodbye, and the camera pulls back from the table out into space.
+        world?.farewell(speakerRef.current.id === avatar.id ? avatar : speakerRef.current)
         setPhase("ended")
     }
 
@@ -548,12 +602,33 @@ export default function Interview() {
         return () => world?.seatPanel(avatar, [])
     }, [phase === "lobby" || phase === "ended", world, avatar, interview?.id])
 
-    // What you type or sketch shows on the interviewer's laptop, as if shared on screen.
+    // The glass screen behind the interviewer: where you are in the interview and the time left.
     React.useEffect(() => {
-        if (!interview || (interview.type !== "coding" && interview.type !== "system_design")) return
-        const timer = window.setTimeout(() => world?.showWork(avatar, work, interview.type === "coding" ? "code" : "sketch"), 250)
+        if (phase !== "live" || !interview || interview.status !== "in_progress") return
+        const number = interview.question_number
+        const title =
+            number === 0
+                ? "Introductions"
+                : question?.qtype === "curveball"
+                  ? "A curveball"
+                  : `${(question?.topic ?? "").replace(/^\w/, (c) => c.toUpperCase()) || "Question"}`
+        world?.setScreen(avatar, {
+            title,
+            detail: number === 0 ? interview.role : `Question ${number} of ${interview.total_questions}`,
+            time: clock(secondsLeft),
+            low: secondsLeft <= 60,
+        })
+    }, [phase, world, avatar, interview?.status, interview?.question_number, question?.topic, question?.qtype, secondsLeft])
+    React.useEffect(() => () => world?.setScreen(null, null), [world])
+
+    // What you type or sketch shows on the interviewer's laptop, as if shared on screen.
+    const editorMode: "code" | "sketch" | null =
+        interview?.type === "system_design" ? "sketch" : interview?.type === "coding" || question?.editor ? "code" : null
+    React.useEffect(() => {
+        if (!editorMode) return
+        const timer = window.setTimeout(() => world?.showWork(avatar, work, editorMode), 250)
         return () => window.clearTimeout(timer)
-    }, [work, world, avatar, interview?.type])
+    }, [work, world, avatar, editorMode])
 
     React.useEffect(() => {
         if (phase !== "arriving") return
@@ -594,6 +669,7 @@ export default function Interview() {
             }
             presenter.current = chosen
             world?.sit(avatar)
+            if (interview.status === "created") world?.greet(avatar)
             world?.seatPanel(avatar, panelOf(interview).slice(1))
             setKind(chosen.kind)
             setPhase("live")
@@ -638,6 +714,24 @@ export default function Interview() {
             setListening(listener.current?.listening ?? false)
             if (!listener.current) startListening()
         }
+    }
+
+    async function getHint() {
+        try {
+            const result = await askHint(id)
+            setHint(result.hint)
+            setQuestion((current) => current && { ...current, hints_left: result.hints_left })
+        } catch (reason) {
+            setNotice(errorMessage(reason))
+        }
+    }
+
+    function takeThinkingTime() {
+        // The answer waits: no pause sends it until the time is up or you start talking and stop.
+        if (!listening) startListening()
+        thinkingUntil.current = performance.now() + THINK_SECONDS * 1000
+        thoughtFor.current += THINK_SECONDS
+        setThinkingLeft(THINK_SECONDS)
     }
 
     async function skip() {
@@ -774,6 +868,23 @@ export default function Interview() {
                                 </label>
                             ))}
                         </div>
+                        <div className="sound-row" role="radiogroup" aria-label="Light in the room">
+                            {LIGHTING.map(([key, label]) => (
+                                <label key={key}>
+                                    <input
+                                        type="radio"
+                                        name="lighting"
+                                        checked={lighting === key}
+                                        onChange={() => {
+                                            setLighting(key)
+                                            saveLighting(key)
+                                            world?.setLighting(key)
+                                        }}
+                                    />
+                                    {label}
+                                </label>
+                            ))}
+                        </div>
                         <label className="check">
                             <input type="checkbox" checked={sound.ambience} onChange={(e) => setSound({ ...sound, ambience: e.target.checked })} />
                             Quiet office sounds in the background
@@ -854,8 +965,34 @@ export default function Interview() {
 
             {phase === "connecting" && <p className="connecting-line">{avatar.name} is settling in…</p>}
 
-            {(interview.type === "coding" || interview.type === "system_design") && phase === "live" && (
-                <SketchPad mode={interview.type === "coding" ? "code" : "sketch"} value={work} onChange={setWork} />
+            {editorMode && phase === "live" && (
+                <SketchPad
+                    mode={editorMode}
+                    value={work}
+                    onChange={setWork}
+                    title={question?.qtype === "debugging" ? "The code" : question?.qtype === "sql" ? "Your query" : undefined}
+                    note={
+                        question?.qtype === "debugging"
+                            ? "Find what's wrong and talk it through. You can edit and run it."
+                            : question?.qtype === "sql"
+                              ? "Write one query under the table list and run it on the sample data."
+                              : undefined
+                    }
+                >
+                    {editorMode === "code" && <CodeRunner code={work} qtype={question?.qtype ?? "coding"} />}
+                </SketchPad>
+            )}
+
+            {hint && (
+                <p className="hint-line" role="status">
+                    <b>Hint</b> {hint}
+                </p>
+            )}
+
+            {thinkingLeft > 0 && (
+                <p className="thinking-line" role="status">
+                    Thinking time: {thinkingLeft}s. Start talking whenever you are ready.
+                </p>
             )}
 
             <SelfVideo stream={camera.stream} className="self-orb in-call" />
@@ -969,6 +1106,22 @@ export default function Interview() {
                         </button>
                     ) : (
                         <>
+                            {question && question.index >= 0 && (
+                                <button
+                                    type="button"
+                                    className="link-soft"
+                                    disabled={!canAct || question.hints_left <= 0}
+                                    onClick={getHint}
+                                    title="Hints are noted in your feedback"
+                                >
+                                    {question.hints_left > 0 ? `Hint (${question.hints_left})` : "No hints left"}
+                                </button>
+                            )}
+                            {listening && !heard && thinkingLeft === 0 && (
+                                <button type="button" className="link-soft" disabled={!canAct} onClick={takeThinkingTime}>
+                                    Time to think
+                                </button>
+                            )}
                             <button type="button" className="link-soft" disabled={!canAct} onClick={skip}>
                                 Skip question
                             </button>
