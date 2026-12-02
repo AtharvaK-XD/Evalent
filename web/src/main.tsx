@@ -17,6 +17,7 @@ const Interview = lazy(() => import("./pages/Interview"))
 const ReportPage = lazy(() => import("./pages/Report"))
 const Admin = lazy(() => import("./pages/Admin"))
 const Practice = lazy(() => import("./pages/Practice"))
+const Replay = lazy(() => import("./pages/Replay"))
 import Setup from "./pages/Setup"
 import SignIn from "./pages/SignIn"
 
@@ -53,6 +54,14 @@ container.evalentRoot.render(
                     element={
                         <Suspense fallback={<Loading />}>
                             <ReportPage />
+                        </Suspense>
+                    }
+                />
+                <Route
+                    path="/interview/:id/replay"
+                    element={
+                        <Suspense fallback={<Loading />}>
+                            <Replay />
                         </Suspense>
                     }
                 />

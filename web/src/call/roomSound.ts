@@ -149,13 +149,21 @@ export class RoomSound {
         source.connect(lowpass).connect(this.ambience)
         source.start()
         this.tone = source
-        this.ambience.gain.setTargetAtTime(0.05, c.currentTime, 1.5)
+        this.ambience.gain.setTargetAtTime(0.05 * this.busy, c.currentTime, 1.5)
         // Now and then, somewhere else in the building: a door, a cup on a desk, keys.
         const tick = () => {
             this.ticks = window.setTimeout(tick, 5000 + Math.random() * 11000)
             this.distantSound()
         }
         this.ticks = window.setTimeout(tick, 4000)
+    }
+
+    /** 0..1: how much of the office you hear (1 crossing the floor, low at the interview table). */
+    private busy = 1
+
+    setBusy(level: number) {
+        this.busy = Math.max(0, Math.min(1, level))
+        if (this.tone) this.ambience.gain.setTargetAtTime(0.05 * this.busy, this.context.currentTime, 2.5)
     }
 
     private stopAmbience() {

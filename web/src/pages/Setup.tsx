@@ -10,12 +10,14 @@ import {
     fetchProject,
     resumeGaps,
     savedRole,
+    type Company,
     type Gap,
     type InterviewType,
     type Level,
     type Style,
 } from "../lib/api"
 import {
+    COMPANY_LABELS,
     errorMessage,
     isSignedOut,
     LEVEL_LABELS,
@@ -53,6 +55,11 @@ const TYPE_NOTES: Record<InterviewType, string> = {
     hr: "Motivation, fit and salary",
     intro: "Practise your opening, three times",
     loop: "Screening, technical, design and HR",
+    case: "Reason through a business problem",
+    takehome: "Questions about work you submitted",
+    reverse: "You ask, they answer",
+    negotiation: "Rounds with a recruiter on an offer",
+    group: "Discuss a topic with the panel",
 }
 
 const STYLE_NOTES: Record<Style, string> = {
@@ -60,6 +67,14 @@ const STYLE_NOTES: Record<Style, string> = {
     friendly: "Warm and encouraging",
     strict: "Cool, exact, presses on gaps",
     rapid: "Short questions, quick answers",
+    pressure: "Sceptical, interrupts, more push-back",
+}
+
+const COMPANY_NOTES: Record<Company, string> = {
+    any: "No particular kind",
+    product: "Depth, ownership, user impact",
+    service: "Fundamentals, clients, learning fast",
+    startup: "Speed, range, ambiguity",
 }
 
 const DURATION_NOTES: Record<Duration, string> = { 15: "5 questions", 30: "7 questions", 45: "10 questions" }
@@ -108,6 +123,7 @@ export default function Setup() {
         return asked && asked in TYPE_LABELS ? (asked as InterviewType) : "mixed"
     })
     const [style, setStyle] = React.useState<Style>("standard")
+    const [company, setCompany] = React.useState<Company>("any")
     const [accent, setAccent] = React.useState(savedAccent)
     const [project, setProject] = React.useState("")
     const [projectLink, setProjectLink] = React.useState("")
@@ -132,7 +148,8 @@ export default function Setup() {
         .map((line) => line.trim())
         .filter((line) => line.length >= 8)
         .slice(0, 10)
-    const needsProject = type === "project" && !project.trim()
+    const usesProject = type === "project" || type === "takehome"
+    const needsProject = usesProject && !project.trim()
 
     async function submit(event: React.FormEvent) {
         event.preventDefault()
@@ -149,7 +166,8 @@ export default function Setup() {
                 resume: resume.trim() || undefined,
                 panel: panel.filter((p) => p !== interviewer.id),
                 style,
-                project: type === "project" ? project.trim() || undefined : undefined,
+                company,
+                project: usesProject ? project.trim() || undefined : undefined,
                 custom_questions: custom.length ? custom : undefined,
             })
             saveAvatar(interviewer)
@@ -166,7 +184,7 @@ export default function Setup() {
         <div className="floating setup-page">
             <Masthead signedIn />
             <div className="veil" aria-hidden="true" />
-            <main className="wrap">
+            <main id="main" className="wrap">
                 <div className="page-title">
                     <div>
                         <h1>Set up an interview</h1>
@@ -241,9 +259,24 @@ export default function Setup() {
                             value={type}
                             onChange={setType}
                         />
-                        {type === "project" && (
+                        {type === "group" && (
+                            <p className="hint">
+                                Two more interviewers join {interviewer.name} at the table and argue the topics with you. Speak up, build on
+                                what they say, and help the group reach a view.
+                            </p>
+                        )}
+                        {type === "negotiation" && (
+                            <p className="hint">
+                                The interviewer plays a recruiter making you an offer. The figures are made up for practice, not advice on what
+                                you should earn.
+                            </p>
+                        )}
+                        {type === "reverse" && (
+                            <p className="hint">You ask the questions; {interviewer.name} answers as the hiring manager. The feedback says how good your questions were.</p>
+                        )}
+                        {usesProject && (
                             <div className="field">
-                                <label htmlFor="project">Your project</label>
+                                <label htmlFor="project">{type === "takehome" ? "Your take-home submission" : "Your project"}</label>
                                 <div className="inline-fetch">
                                     <input
                                         type="url"
@@ -274,7 +307,11 @@ export default function Setup() {
                                 <textarea
                                     id="project"
                                     maxLength={20000}
-                                    placeholder="Or paste the README, your notes or key code. The interviewer asks about this project only."
+                                    placeholder={
+                                        type === "takehome"
+                                            ? "Or paste the brief, your README and the key code you submitted."
+                                            : "Or paste the README, your notes or key code. The interviewer asks about this project only."
+                                    }
                                     value={project}
                                     onChange={(e) => setProject(e.target.value)}
                                 />
@@ -287,6 +324,14 @@ export default function Setup() {
                             options={(Object.keys(STYLE_LABELS) as Style[]).map((key) => [key, STYLE_LABELS[key], STYLE_NOTES[key]] as const)}
                             value={style}
                             onChange={setStyle}
+                        />
+                        <Choices<Company>
+                            legend="Preparing for"
+                            name="company"
+                            columns={4}
+                            options={(Object.keys(COMPANY_LABELS) as Company[]).map((key) => [key, COMPANY_LABELS[key], COMPANY_NOTES[key]] as const)}
+                            value={company}
+                            onChange={setCompany}
                         />
                         <Choices<Duration>
                             legend="Length"
@@ -419,6 +464,12 @@ export default function Setup() {
                                 <dd>{TYPE_LABELS[type]}</dd>
                                 <dt>Style</dt>
                                 <dd>{STYLE_LABELS[style]}</dd>
+                                {company !== "any" && (
+                                    <>
+                                        <dt>For</dt>
+                                        <dd>{COMPANY_LABELS[company]}</dd>
+                                    </>
+                                )}
                                 <dt>Length</dt>
                                 <dd>
                                     {duration} minutes · {DURATION_NOTES[duration]}
@@ -452,7 +503,11 @@ export default function Setup() {
                             {busy ? "Preparing the room…" : "Go to the waiting room"} <span className="arrow">→</span>
                         </button>
                         <p className="hint">
-                            {needsProject ? "Add your project first." : "The clock starts when you join the call, not before."}
+                            {needsProject
+                        ? type === "takehome"
+                            ? "Add your submission first."
+                            : "Add your project first."
+                        : "The clock starts when you join the call, not before."}
                         </p>
                     </aside>
                 </div>

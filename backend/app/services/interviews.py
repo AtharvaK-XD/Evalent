@@ -31,7 +31,7 @@ from app.llm.base import LLM, Completed, LLMError, ReplyRequest, Reset, TextDelt
 from app.llm.prompts import interviewer as prompts
 from app.llm.prompts import report as report_prompts
 from app.llm.prompts.assess import assess_request
-from app.personas import DEFAULT_INTERVIEWER
+from app.personas import DEFAULT_INTERVIEWER, PERSONAS
 from app.questions import CURVEBALL, GENERAL, INTRO, PERSONAL, role_key, select_questions
 from app.repos.base import Repository
 from app.retrieval import Embedder, LocalEmbedder, QuestionIndex
@@ -42,7 +42,7 @@ SKIPPED_LABEL = "skipped"
 RECENT_INTERVIEWS = 3
 MAX_HINTS_PER_QUESTION = 2
 # Question kinds where pushing back on a strong answer makes sense.
-CHALLENGE_QTYPES = {"technical", "system_design", "project"}
+CHALLENGE_QTYPES = {"technical", "system_design", "project", "case", "takehome"}
 CUSTOM_ROLE = "custom"
 CUSTOM_RUBRIC = [
     "Answers the question directly",
@@ -58,7 +58,16 @@ _FIRST_HINTS = {
     "behavioural": "Pick one real situation and tell it as situation, task, what you did, and the result.",
     "technical": "Define the key idea in one sentence, then show how you would use it on a real system.",
     "project": "Anchor your answer in one concrete part of the project you know best.",
+    "case": "Ask one clarifying question, then split the problem into two or three parts out loud.",
+    "takehome": "Point at one specific file or function in your submission and start from there.",
+    "reverse": "Ask what the first few months in the role would actually involve.",
+    "negotiation": "Thank them, then give your researched range and the reason for it before reacting.",
+    "group": "Start by naming one point someone made, then add your own reason.",
 }
+# Rounds where the interviewer never asks a follow-up of their own: the candidate leads.
+NO_FOLLOW_UPS = {InterviewType.INTRO, InterviewType.REVERSE, InterviewType.NEGOTIATION}
+# Pressure interviews push back more often.
+PRESSURE_CHALLENGES = 2
 _GENERIC_HINTS = (
     "Take a breath. Give one concrete example from your own experience, then say what it shows.",
     "Say your structure first, for example 'three things', then go through them.",
@@ -186,6 +195,10 @@ class InterviewService:
             questions = select_questions(bank, role, interview_type, duration, exclude=asked, ranker=ranker)
         if not questions:
             raise ConflictError("No questions were found for that interview")
+        panel = [p for p in dict.fromkeys(panel or []) if p != interviewer][:2]
+        if interview_type is InterviewType.GROUP:
+            # A group discussion needs other people at the table.
+            panel += [p for p in PERSONAS if p != interviewer and p not in panel][: 2 - len(panel)]
         interview = Interview(
             user_id=user_id,
             role=role,
@@ -196,7 +209,7 @@ class InterviewService:
             interviewer=interviewer,
             memory=await self._memory(past, interviewer),
             resume=resume,
-            panel=[p for p in dict.fromkeys(panel or []) if p != interviewer][:2],
+            panel=panel,
             options={k: v for k, v in (options or {}).items() if v},
             state=InterviewState(total_questions=len(questions)),
         )
@@ -292,6 +305,18 @@ class InterviewService:
         minutes = max(seconds / 60, 1 / 60)
         pace = round(words / minutes) if seconds >= 10 else None
         per_minute = round(fillers / minutes, 1)
+        per_answer = [
+            {
+                "question_number": m.question_index + 1,
+                "seconds": round(m.delivery["seconds"]),
+                "words_per_minute": round(m.delivery.get("words", 0) / (m.delivery["seconds"] / 60))
+                if m.delivery["seconds"] >= 8
+                else None,
+                "fillers": m.delivery.get("fillers", 0),
+            }
+            for m in messages
+            if m.sender is Sender.CANDIDATE and m.delivery and m.delivery.get("seconds", 0) > 0
+        ]
         long_answers = sum(1 for d in spoken if d["seconds"] > 150)
         short_answers = sum(1 for d in spoken if d["seconds"] < 15 and d.get("words", 0) < 30)
         longest_pause = max((d.get("longest_pause", 0) for d in spoken), default=0)
@@ -325,6 +350,7 @@ class InterviewService:
             )
         return {
             "moments": _moments(messages),
+            "per_answer": per_answer,
             "answers": len(spoken),
             "speaking_seconds": round(seconds),
             "words_per_minute": pace,
@@ -334,6 +360,28 @@ class InterviewService:
             "short_answers": short_answers,
             "longest_pause": round(longest_pause, 1),
             "tips": tips,
+        }
+
+    async def cost(self, interview_id: str, user_id: str) -> dict:
+        """What this interview cost in model calls (nothing in the demo, which calls no model)."""
+        await self.get(interview_id, user_id)
+        calls = await self.repo.list_llm_calls_for(interview_id=interview_id)
+        return {
+            "model_calls": len(calls),
+            "cost_usd": round(sum(c.cost_usd or 0 for c in calls), 4) if calls else None,
+        }
+
+    async def spending(self, user_id: str) -> dict:
+        """This person's model spend: this month, and on average per finished interview."""
+        calls = await self.repo.list_llm_calls_for(user_id=user_id)
+        now = utcnow()
+        month = [c for c in calls if (c.created_at.year, c.created_at.month) == (now.year, now.month)]
+        interviews = {c.interview_id for c in calls if c.interview_id and c.purpose == "interviewer"}
+        total = sum(c.cost_usd or 0 for c in calls)
+        return {
+            "this_month_usd": round(sum(c.cost_usd or 0 for c in month), 4),
+            "per_interview_usd": round(total / len(interviews), 4) if interviews else None,
+            "model_calls": len(calls),
         }
 
     async def metrics(self) -> dict:
@@ -584,10 +632,13 @@ class InterviewService:
             or not 0 <= state.question_index < len(questions)
             or state.follow_ups >= engine.MAX_FOLLOW_UPS
             or questions[state.question_index].qtype in (PERSONAL, INTRO, CURVEBALL)
-            or interview.type is InterviewType.INTRO
+            or interview.type in NO_FOLLOW_UPS
             or interview.options.get("style") == "rapid"
         ):
             return None, None
+        if interview.type is InterviewType.GROUP:
+            # Someone at the table always answers the candidate's point once per topic.
+            return "the candidate's point", None
         question = questions[state.question_index]
         try:
             assessment = await self.llm.assess_answer(assess_request(interview, question, last.content))
@@ -610,13 +661,18 @@ class InterviewService:
         lineup = [interview.interviewer, *interview.panel]
         if move.kind in (engine.MoveKind.WARMUP, engine.MoveKind.CLOSE) or len(lineup) == 1:
             return interview.interviewer
+        if interview.type is InterviewType.GROUP and move.kind is engine.MoveKind.FOLLOW_UP:
+            # In a discussion, someone other than whoever raised the topic answers you.
+            return lineup[(max(0, move.question_index) + 1) % len(lineup)]
         return lineup[max(0, move.question_index) % len(lineup)]
 
     async def _reply(self, interview: Interview, history: list[Message]) -> AsyncIterator[Event]:
         questions = await self.repo.get_interview_questions(interview.id)
         if any(m.sender is Sender.INTERVIEWER for m in history):
             follow_up, challenge = await self._follow_up(interview, questions, history)
-            move, state = engine.advance(interview.state, utcnow(), follow_up, challenge)
+            pressure = interview.options.get("style") == "pressure"
+            limit = PRESSURE_CHALLENGES if pressure else engine.MAX_CHALLENGES
+            move, state = engine.advance(interview.state, utcnow(), follow_up, challenge, limit)
         else:
             move, state = engine.start(interview.state, interview.duration, utcnow())
 
@@ -685,7 +741,7 @@ class InterviewService:
 
 def _hint_text(question: Question, given: int) -> str:
     """The first hint is a way in; the second points at something a good answer covers."""
-    if question.qtype in (PERSONAL, INTRO, CURVEBALL, "hr") or not question.rubric_points:
+    if question.qtype in (PERSONAL, INTRO, CURVEBALL, "hr", "reverse") or not question.rubric_points:
         return _GENERIC_HINTS[given % len(_GENERIC_HINTS)]
     if given == 0:
         return _FIRST_HINTS.get(

@@ -48,7 +48,13 @@ def test_state_survives_serialisation():
     assert InterviewState.from_dict(state.to_dict()) == state
 
 
-SPECIAL = {InterviewType.INTRO, InterviewType.LOOP}
+SPECIAL = {
+    InterviewType.INTRO,
+    InterviewType.LOOP,
+    InterviewType.REVERSE,
+    InterviewType.NEGOTIATION,
+    InterviewType.GROUP,
+}
 
 
 @pytest.mark.parametrize(

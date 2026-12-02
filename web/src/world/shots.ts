@@ -6,17 +6,22 @@
 //   orbit   down to the table, then around it, settling into the chair across from them
 //   crane   straight down from high above the table, tilting up to meet their eyes
 //   walk    on foot from the entrance, between the people, and sitting down
+//   lounge  waiting on the lounge sofa until the interviewer calls you over, then walking across
 
 import * as THREE from "three"
 
-export type ShotKind = "glide" | "space" | "orbit" | "crane" | "walk"
+export type ShotKind = "glide" | "space" | "orbit" | "crane" | "walk" | "lounge"
 
 export const ARRIVALS: { kind: Exclude<ShotKind, "glide">; label: string }[] = [
     { kind: "space", label: "Drone from space" },
     { kind: "orbit", label: "Orbit the table" },
     { kind: "crane", label: "Crane down" },
     { kind: "walk", label: "Walk in" },
+    { kind: "lounge", label: "Wait in the lounge" },
 ]
+
+/** Seconds spent on the sofa before standing up in the lounge arrival. */
+export const LOUNGE_WAIT = 4.5
 
 const KEY = "evalent-arrival"
 
@@ -62,6 +67,16 @@ function travel(k: number, accel = 0.22) {
 }
 
 const smooth = (a: number, b: number, k: number) => THREE.MathUtils.smoothstep(k, a, b)
+
+/**
+ * Where someone walking looks: a few metres down the way they are going, slightly down. A point
+ * only just ahead would slip behind the camera when the view is smoothed, turning it round.
+ */
+function lookAhead(at: THREE.Vector3, ahead: THREE.Vector3) {
+    const forward = ahead.clone().sub(at).setY(0)
+    if (forward.lengthSq() < 1e-6) return ahead.clone()
+    return at.clone().addScaledVector(forward.normalize(), 4).setY(at.y - 0.25)
+}
 
 /** A gentle float, as a drone holds position in moving air. */
 function drift(time: number, amount: number) {
@@ -188,13 +203,50 @@ export function planShot(kind: ShotKind, c: Context): Shot {
             kind,
             points,
             seconds,
-            (k, at, ahead) => {
-                const along = ahead.clone().setY(at.y - 0.08)
-                return along.lerp(c.face(), smooth(0.55, 0.85, k))
-            },
+            (k, at, ahead) => lookAhead(at, ahead).lerp(c.face(), smooth(0.55, 0.85, k)),
             () => to.fov + 4,
             { bank: 0, float: 0, bob: 0.022, accel: 0.08 },
         )
+    }
+    if (kind === "lounge") {
+        // On the sofa facing the tables, then up and across the floor to the chair.
+        const sofa = new THREE.Vector3(-10.4, 1.12, 4.95)
+        const eye = 1.66
+        const points = [
+            sofa.clone().setY(eye - 0.1).add(new THREE.Vector3(0.2, 0, -0.45)),
+            new THREE.Vector3(-7.6, eye, 3.4),
+            new THREE.Vector3(table.x * 0.55 - 2, eye, 1.4),
+            new THREE.Vector3(table.x * 0.92 + 0.35, eye, table.z + 2.3),
+            new THREE.Vector3(table.x + 0.18, eye - 0.05, table.z + 1.45),
+            to.position.clone().add(new THREE.Vector3(0, 0.15, 0.25)),
+            to.position.clone(),
+        ]
+        const curve = new THREE.CatmullRomCurve3(points, false, "centripetal")
+        const walking = Math.max(8, curve.getLength() / 1.35)
+        const walk = pathShot(
+            "walk",
+            points,
+            walking,
+            (k, at, ahead) => lookAhead(at, ahead).lerp(c.face(), smooth(0.55, 0.85, k)),
+            () => to.fov + 4,
+            { bank: 0, float: 0, bob: 0.022, accel: 0.08 },
+        )
+        const duration = LOUNGE_WAIT + walking
+        return {
+            kind,
+            duration,
+            sample(k, time) {
+                const t = k * duration
+                if (t >= LOUNGE_WAIT) return walk.sample((t - LOUNGE_WAIT) / walking, time)
+                // Sitting: breathing, looking across at the interviewer; standing up at the end.
+                const rise = smooth(LOUNGE_WAIT - 0.9, LOUNGE_WAIT, t)
+                const start = walk.sample(0, time)
+                const position = sofa.clone().lerp(start.position, rise)
+                position.y += Math.sin(time * 1.3) * 0.004
+                const look = c.face().lerp(start.look, rise)
+                return { position, look, fov: to.fov + 4, roll: 0 }
+            },
+        }
     }
     // glide
     const high = new THREE.Vector3(from.position.x * 0.45 + table.x * 0.55, Math.max(from.position.y * 0.7, 5), (from.position.z + table.z) * 0.45 + 3)

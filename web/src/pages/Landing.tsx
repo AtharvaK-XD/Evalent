@@ -74,7 +74,7 @@ export default function Landing() {
         <div className={`floating landing ${chosen ? "focused" : ""} ${walking ? "walking" : ""}`}>
             <Masthead />
             <div className="veil" aria-hidden="true" />
-            <main>
+            <main id="main">
                 <section className="hero-space">
                     {!chosen && !walking && (
                         <div className="hero-words" data-keep-clear>

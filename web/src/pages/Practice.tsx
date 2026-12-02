@@ -1,22 +1,31 @@
 // /practice: what to work on between interviews. How ready you are for a role, a question a
-// day with a streak, a plan built from your weakest topics, the question library, and every
-// answer you have given to one question side by side.
+// day with a streak, questions due again (1, 3 and 7 days after a weak answer), a weekly summary
+// with filler words day by day and a diary, your prepared stories, a plan built from your weakest
+// topics, the question library, and every answer you have given to one question side by side.
 
 import * as React from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { avatarById } from "../call/avatars"
 import {
+    addStory,
     createInterview,
     dailyQuestion,
+    deleteStory,
+    listStories,
     practiceOverview,
+    practiceReview,
     questionAttempts,
     questionLibrary,
     savedRole,
+    weeklySummary,
     type Attempts,
     type Daily,
     type InterviewType,
     type LibraryQuestion,
     type Overview,
+    type Review,
+    type Story,
+    type Weekly,
 } from "../lib/api"
 import { useStageEffect } from "../world/Stage"
 import { errorMessage, isSignedOut, Loading, Masthead, Notice, PageFoot, TYPE_LABELS, useRequireSignIn } from "../ui"
@@ -40,11 +49,12 @@ const KIND_LABELS: Record<string, string> = {
     debugging: "Debugging",
     sql: "SQL",
     hr: "HR",
+    case: "Case study",
 }
 
 /** The interview type a single library question runs as. */
 function typeFor(qtype: string): InterviewType {
-    return (["coding", "debugging", "sql", "system_design", "behavioural", "hr"] as const).find((t) => t === qtype) ?? "technical"
+    return (["coding", "debugging", "sql", "system_design", "behavioural", "hr", "case"] as const).find((t) => t === qtype) ?? "technical"
 }
 
 function Trend({ scores }: { scores: number[] }) {
@@ -64,6 +74,28 @@ function Trend({ scores }: { scores: number[] }) {
     )
 }
 
+/** Filler words a minute, day by day over the last week. */
+function FillerDays({ days }: { days: Weekly["days"] }) {
+    const measured = days.filter((d) => d.fillers_per_minute !== null)
+    if (!measured.length) return <p className="hint">Speak your answers in an interview this week to see your filler words day by day.</p>
+    const top = Math.max(6, ...measured.map((d) => d.fillers_per_minute!))
+    return (
+        <div className="filler-days" role="img" aria-label="Filler words a minute, day by day">
+            {days.map((d) => (
+                <div key={d.day} className="day">
+                    <span className="bar-wrap">
+                        {d.fillers_per_minute !== null && (
+                            <i className={d.fillers_per_minute >= 4 ? "high" : ""} style={{ height: `${(d.fillers_per_minute / top) * 100}%` }} />
+                        )}
+                    </span>
+                    <b>{d.fillers_per_minute ?? "–"}</b>
+                    <small>{new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</small>
+                </div>
+            ))}
+        </div>
+    )
+}
+
 export default function Practice() {
     const navigate = useNavigate()
     const { ready, problem } = useRequireSignIn()
@@ -73,6 +105,12 @@ export default function Practice() {
     const [daily, setDaily] = React.useState<Daily | null>(null)
     const [library, setLibrary] = React.useState<LibraryQuestion[] | null>(null)
     const [attempts, setAttempts] = React.useState<Attempts | null>(null)
+    const [review, setReview] = React.useState<Review | null>(null)
+    const [weekly, setWeekly] = React.useState<Weekly | null>(null)
+    const [stories, setStories] = React.useState<Story[] | null>(null)
+    const [storyTitle, setStoryTitle] = React.useState("")
+    const [storyText, setStoryText] = React.useState("")
+    const [savingStory, setSavingStory] = React.useState(false)
     const [kind, setKind] = React.useState("all")
     const [search, setSearch] = React.useState("")
     const [starting, setStarting] = React.useState<string | null>(null)
@@ -84,12 +122,15 @@ export default function Practice() {
         if (!ready) return
         let cancelled = false
         setError(null)
-        Promise.all([practiceOverview(role), dailyQuestion(role), questionLibrary(role)])
-            .then(([o, d, l]) => {
+        Promise.all([practiceOverview(role), dailyQuestion(role), questionLibrary(role), practiceReview(), weeklySummary(), listStories(role)])
+            .then(([o, d, l, r, w, s]) => {
                 if (cancelled) return
                 setOverview(o)
                 setDaily(d)
                 setLibrary(l)
+                setReview(r)
+                setWeekly(w)
+                setStories(s)
             })
             .catch((reason) => {
                 if (isSignedOut(reason)) navigate("/login")
@@ -127,6 +168,22 @@ export default function Practice() {
         }
     }
 
+    async function saveStory(event: React.FormEvent) {
+        event.preventDefault()
+        setSavingStory(true)
+        setError(null)
+        try {
+            await addStory(storyTitle.trim(), storyText.trim())
+            setStoryTitle("")
+            setStoryText("")
+            setStories(await listStories(role))
+        } catch (reason) {
+            setError(errorMessage(reason))
+        } finally {
+            setSavingStory(false)
+        }
+    }
+
     const shown = (library ?? []).filter(
         (q) => (kind === "all" || q.qtype === kind) && (!search.trim() || q.text.toLowerCase().includes(search.trim().toLowerCase())),
     )
@@ -136,7 +193,7 @@ export default function Practice() {
         <div className="floating practice-page">
             <Masthead signedIn />
             <div className="veil" aria-hidden="true" />
-            <main className="wrap">
+            <main id="main" className="wrap">
                 <div className="page-title">
                     <div>
                         <h1>Practice</h1>
@@ -236,6 +293,121 @@ export default function Practice() {
                         <button type="button" className="link-strong" disabled={!!starting} onClick={() => practise(daily.question!)}>
                             {starting === daily.question.slug ? "Setting it up…" : daily.done_today ? "Answer it again" : "Answer it now, out loud"}
                         </button>
+                    </section>
+                )}
+
+                {!compare && review && (review.due.length > 0 || review.upcoming.length > 0) && (
+                    <section className="review">
+                        <h2 className="section-title">Answer these again</h2>
+                        <p className="hint">Questions you did badly on come back after 1, then 3, then 7 days, until you answer them well.</p>
+                        <ul className="library-list">
+                            {[...review.due, ...review.upcoming].map((r) => (
+                                <li key={r.slug} className={r.due_now ? "due" : ""}>
+                                    <span className="q-text">{r.question.text}</span>
+                                    <small>
+                                        Last {r.last_score}/10 ·{" "}
+                                        {r.due_now ? "Due now" : `Due ${new Date(r.due).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`}
+                                    </small>
+                                    <span className="q-actions">
+                                        <button type="button" className="textlink" disabled={!!starting} onClick={() => practise(r.question)}>
+                                            {starting === r.slug ? "Setting it up…" : "Answer it now"}
+                                        </button>
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
+
+                {!compare && weekly && (
+                    <section className="weekly">
+                        <h2 className="section-title">Your week</h2>
+                        <p className="week-line">
+                            {weekly.this_week.interviews
+                                ? `${weekly.this_week.interviews} interview${weekly.this_week.interviews === 1 ? "" : "s"} this week, averaging ${weekly.this_week.average}`
+                                : "No interviews yet this week"}
+                            {weekly.last_week.average !== null &&
+                                weekly.this_week.average !== null &&
+                                ` (last week ${weekly.last_week.average}, ${weekly.this_week.average >= weekly.last_week.average ? "up" : "down"} ${Math.abs(weekly.this_week.average - weekly.last_week.average)}).`}
+                        </p>
+                        <p className="focus">{weekly.focus}</p>
+                        <h3>Filler words a minute</h3>
+                        <FillerDays days={weekly.days} />
+                        {weekly.top_fillers.length > 0 && (
+                            <p className="hint">Most often: {weekly.top_fillers.map(([w, n]) => `"${w}" (${n})`).join(", ")}. Under 4 a minute is hard to notice.</p>
+                        )}
+                        {weekly.diary.length > 0 && (
+                            <>
+                                <h3>Interview diary</h3>
+                                <ol className="diary">
+                                    {weekly.diary.map((d) => (
+                                        <li key={d.interview_id}>
+                                            <Link to={`/interview/${d.interview_id}/report`}>
+                                                {new Date(d.date).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · {d.role} with{" "}
+                                                {avatarById(d.interviewer).name} · {d.score}
+                                            </Link>
+                                            <span>
+                                                {d.change} {d.note}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ol>
+                            </>
+                        )}
+                    </section>
+                )}
+
+                {!compare && stories && (
+                    <section className="stories">
+                        <h2 className="section-title">Your stories</h2>
+                        <p className="hint">
+                            Keep your best stories ready: a conflict, a failure, something you led. Each is tagged and matched to the questions it
+                            answers best.
+                        </p>
+                        {stories.length > 0 && (
+                            <ul className="story-list">
+                                {stories.map((s) => (
+                                    <li key={s.id}>
+                                        <h3>{s.title}</h3>
+                                        <p>{s.text}</p>
+                                        {s.tags.length > 0 && <p className="tags">{s.tags.join(" · ")}</p>}
+                                        <small>Fits: {s.fits.map((q) => q.text).join(" / ")}</small>
+                                        <button
+                                            type="button"
+                                            className="textlink"
+                                            onClick={() =>
+                                                deleteStory(s.id)
+                                                    .then(() => setStories((now) => (now ?? []).filter((x) => x.id !== s.id)))
+                                                    .catch((reason) => setError(errorMessage(reason)))
+                                            }
+                                        >
+                                            Delete
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        <form className="story-form" onSubmit={saveStory}>
+                            <label htmlFor="story-title">A short name</label>
+                            <input
+                                id="story-title"
+                                maxLength={120}
+                                placeholder="For example, The release that broke on launch day"
+                                value={storyTitle}
+                                onChange={(e) => setStoryTitle(e.target.value)}
+                            />
+                            <label htmlFor="story-text">The story</label>
+                            <textarea
+                                id="story-text"
+                                maxLength={4000}
+                                placeholder="The situation, what you had to do, what you did, and how it turned out."
+                                value={storyText}
+                                onChange={(e) => setStoryText(e.target.value)}
+                            />
+                            <button type="submit" className="textlink" disabled={savingStory || !storyTitle.trim() || !storyText.trim()}>
+                                {savingStory ? "Saving…" : "Save this story"}
+                            </button>
+                        </form>
                     </section>
                 )}
 

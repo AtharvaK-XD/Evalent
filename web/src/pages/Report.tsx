@@ -6,8 +6,20 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { avatarById, type Avatar } from "../call/avatars"
 import { chooseVoice } from "../call/presenters"
 import { deleteRecordings, listRecordings, type Recording } from "../call/recordings"
-import { getInterview, getReport, retryWeak, speechAudio, voiceConfig, type InterviewDetail, type Report } from "../lib/api"
-import { errorMessage, isSignedOut, Loading, Masthead, Notice, PageFoot, useRequireSignIn } from "../ui"
+import {
+    flagScore,
+    getInterview,
+    getReport,
+    retryWeak,
+    speechAudio,
+    voiceConfig,
+    type DeliveryReport,
+    type Gap,
+    type InterviewDetail,
+    type QuestionReport,
+    type Report,
+} from "../lib/api"
+import { errorMessage, isSignedOut, Loading, Masthead, Notice, PageFoot, TYPE_LABELS, useRequireSignIn } from "../ui"
 import { useStageEffect } from "../world/Stage"
 import { GapList } from "./Setup"
 
@@ -102,6 +114,133 @@ function HearIt({ text, avatar }: { text: string; avatar: Avatar }) {
     )
 }
 
+/** Each spoken answer's length and pace, against an easy-to-follow range. */
+function PaceChart({ answers }: { answers: NonNullable<DeliveryReport["per_answer"]> }) {
+    if (answers.length < 2) return null
+    const width = 560
+    const height = 150
+    const bar = (width - 40) / answers.length
+    const longest = Math.max(150, ...answers.map((a) => a.seconds))
+    const y = (seconds: number) => height - 24 - (seconds / longest) * (height - 44)
+    const paceY = (wpm: number) => height - 24 - (Math.min(220, wpm) / 220) * (height - 44)
+    return (
+        <figure className="pace-chart">
+            <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Length and pace of each answer">
+                <rect className="good-pace" x={30} y={paceY(160)} width={width - 40} height={paceY(130) - paceY(160)} />
+                <line className="long-line" x1={30} x2={width - 10} y1={y(150)} y2={y(150)} />
+                {answers.map((a, i) => (
+                    <g key={i}>
+                        <rect
+                            className={`len ${a.seconds > 150 ? "long" : a.seconds < 15 ? "short" : ""}`}
+                            x={34 + i * bar}
+                            y={y(a.seconds)}
+                            width={Math.max(4, bar - 8)}
+                            height={height - 24 - y(a.seconds)}
+                        >
+                            <title>{`Answer ${i + 1}: ${a.seconds} s${a.words_per_minute ? `, ${a.words_per_minute} words a minute` : ""}, ${a.fillers} filler words`}</title>
+                        </rect>
+                        {a.words_per_minute && <circle className="pace-dot" cx={34 + i * bar + Math.max(4, bar - 8) / 2} cy={paceY(a.words_per_minute)} r={4} />}
+                        <text x={34 + i * bar + Math.max(4, bar - 8) / 2} y={height - 8} textAnchor="middle">
+                            {a.question_number > 0 ? `Q${a.question_number}` : "Intro"}
+                        </text>
+                    </g>
+                ))}
+            </svg>
+            <figcaption>
+                Bars show how long each answer ran (the line is two and a half minutes). Dots show your pace; the band is 130 to 160 words a
+                minute, easy to follow.
+            </figcaption>
+        </figure>
+    )
+}
+
+/** Lines worth adding to a resume for what the job asks and the resume does not show. Only true ones. */
+function resumeLines(gaps: Gap[]): string[] {
+    return gaps
+        .filter((g) => !g.shown)
+        .slice(0, 5)
+        .map((g) => {
+            const words = g.missing_words.length ? g.missing_words.slice(0, 3).join(", ") : g.requirement.toLowerCase()
+            return `Used ${words} to [what you built or fixed], [the result, with a number].`
+        })
+}
+
+/** The feedback as plain text, to print or keep beside you before a real interview. */
+function summaryText(interview: InterviewDetail, report: Report, interviewer: string): string {
+    const weakest = [...report.questions].filter((q) => !q.skipped).sort((a, b) => a.score - b.score).slice(0, 3)
+    const lines = [
+        `${interview.role} interview with ${interviewer}, ${new Date(interview.created_at).toLocaleDateString()}`,
+        `${TYPE_LABELS[interview.type]} · ${interview.duration} minutes · score ${report.overall_score}/100 (${VERDICT[report.verdict]})`,
+        "",
+        report.summary,
+        "",
+        "What went well",
+        ...report.strengths.map((s) => `- ${s}`),
+        "",
+        "Work on",
+        ...report.improvements.map((s) => `- ${s}`),
+        "",
+        "Questions to practise",
+        ...weakest.map((q) => `- ${q.question} (${q.score}/10). ${q.missed.length ? `Cover: ${q.missed.join("; ")}.` : ""}`),
+    ]
+    if (report.study_topics.length) lines.push("", `Revise: ${report.study_topics.join(", ")}`)
+    if (report.delivery?.tips.length) lines.push("", "How you sounded", ...report.delivery.tips.map((t) => `- ${t}`))
+    return lines.join("\n") + "\n"
+}
+
+function download(name: string, text: string) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = name
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** "This score seems unfair": noted, and it can join the scoring accuracy test. */
+function FlagScore({ interviewId, question, flagged, onFlagged }: { interviewId: string; question: QuestionReport; flagged: boolean; onFlagged: () => void }) {
+    const [open, setOpen] = React.useState(false)
+    const [note, setNote] = React.useState("")
+    const [busy, setBusy] = React.useState(false)
+    const [error, setError] = React.useState<string | null>(null)
+    if (flagged) return <p className="flagged print-hide">You marked this score as unfair. It helps check how well the scoring works.</p>
+    if (!open)
+        return (
+            <button type="button" className="textlink flag-link print-hide" onClick={() => setOpen(true)}>
+                This score seems unfair
+            </button>
+        )
+    return (
+        <form
+            className="flag-form print-hide"
+            onSubmit={async (event) => {
+                event.preventDefault()
+                setBusy(true)
+                setError(null)
+                try {
+                    await flagScore(interviewId, question.number, note)
+                    onFlagged()
+                } catch (reason) {
+                    setError(errorMessage(reason))
+                    setBusy(false)
+                }
+            }}
+        >
+            <label htmlFor={`flag-${question.number}`}>What should the score have been, and why? (optional)</label>
+            <input id={`flag-${question.number}`} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+            <div className="row-links">
+                <button type="submit" className="textlink" disabled={busy}>
+                    {busy ? "Saving…" : "Mark as unfair"}
+                </button>
+                <button type="button" className="textlink" onClick={() => setOpen(false)}>
+                    Cancel
+                </button>
+            </div>
+            {error && <p className="flag-error">{error}</p>}
+        </form>
+    )
+}
+
 function Player({ recording }: { recording: Recording }) {
     const url = React.useMemo(() => URL.createObjectURL(recording.blob), [recording])
     React.useEffect(() => () => URL.revokeObjectURL(url), [url])
@@ -153,12 +292,18 @@ export default function ReportPage() {
     const byQuestion = (index: number) => recordings.filter((r) => r.questionIndex === index)
     const answers = (index: number) =>
         (interview?.messages ?? []).filter((m) => m.sender === "candidate" && m.question_index === index)
+    // The weakest answer that has a stronger version to set beside it.
+    const weakest = report
+        ? [...report.questions]
+              .filter((q) => !q.skipped && q.better_answer && q.score < 8 && answers(q.number - 1).length > 0)
+              .sort((a, b) => a.score - b.score)[0]
+        : undefined
 
     return (
         <div className="floating">
             <Masthead signedIn />
             <div className="veil" aria-hidden="true" />
-            <main className="wrap report">
+            <main id="main" className="wrap report">
                 <p className="crumbs">
                     <Link to="/history">Your interviews</Link> / {interview?.role ?? "Interview"}
                 </p>
@@ -204,9 +349,31 @@ export default function ReportPage() {
                                         The hiring team's decision: {report.decision === "hire" ? "Hire" : "No hire, this time"}
                                     </p>
                                 )}
-                                <button type="button" className="textlink print-hide" onClick={() => window.print()}>
-                                    Save this feedback as a PDF
-                                </button>
+                                <div className="row-links print-hide">
+                                    <button type="button" className="textlink" onClick={() => window.print()}>
+                                        Save this feedback as a PDF
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="textlink"
+                                        onClick={() =>
+                                            download(
+                                                `evalent-summary-${interview.created_at.slice(0, 10)}.txt`,
+                                                summaryText(interview, report, interviewer.name),
+                                            )
+                                        }
+                                    >
+                                        Download a one-page summary
+                                    </button>
+                                    <Link to={`/interview/${id}/replay`} className="textlink">
+                                        Watch it back
+                                    </Link>
+                                </div>
+                                <p className="cost-line">
+                                    {report.cost_usd === null
+                                        ? "Demo mode: no model calls were made, so this interview cost nothing."
+                                        : `This interview cost about $${report.cost_usd.toFixed(report.cost_usd < 0.1 ? 3 : 2)} in ${report.model_calls} model calls.`}
+                                </p>
                             </div>
                         </section>
 
@@ -278,6 +445,7 @@ export default function ReportPage() {
                                 ) : (
                                     <p className="delivery-tips">Clear pace, few fillers, answers of a good length. Keep it like that.</p>
                                 )}
+                                {report.delivery.per_answer && <PaceChart answers={report.delivery.per_answer} />}
                                 {(report.delivery.moments?.length ?? 0) > 0 && (
                                     <div className="moments">
                                         <h3>Moments to hear again</h3>
@@ -297,10 +465,43 @@ export default function ReportPage() {
                             </section>
                         )}
 
+                        {weakest && (
+                            <section className="rewrite">
+                                <h2 className="section-title">Your weakest answer, made stronger</h2>
+                                <p className="hint">
+                                    Question {weakest.number}: {weakest.question} ({weakest.score}/10)
+                                </p>
+                                <div className="rewrite-pair">
+                                    <div>
+                                        <h3>What you said</h3>
+                                        <p>{answers(weakest.number - 1).map((m) => m.content).join(" ")}</p>
+                                    </div>
+                                    <div>
+                                        <h3>A stronger version</h3>
+                                        <p>{weakest.better_answer}</p>
+                                        {weakest.missed.length > 0 && !weakest.better_answer.toLowerCase().includes(weakest.missed[0].toLowerCase()) && (
+                                            <small>It covers what yours left out: {weakest.missed.join("; ").toLowerCase()}.</small>
+                                        )}
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
                         {report.gaps && report.gaps.length > 0 && (
                             <section className="report-gaps">
                                 <h2 className="section-title">Your resume against the job</h2>
                                 <GapList gaps={report.gaps} />
+                                {resumeLines(report.gaps).length > 0 && (
+                                    <div className="resume-lines">
+                                        <h3>Lines you could add, if they are true</h3>
+                                        <ul>
+                                            {resumeLines(report.gaps).map((line) => (
+                                                <li key={line}>{line}</li>
+                                            ))}
+                                        </ul>
+                                        <p className="hint">Fill in the brackets with what you really did. Leave out anything you have not done.</p>
+                                    </div>
+                                )}
                             </section>
                         )}
 
@@ -368,6 +569,14 @@ export default function ReportPage() {
                                         <p>{q.better_answer}</p>
                                         <HearIt text={q.better_answer} avatar={interviewer} />
                                     </details>
+                                )}
+                                {!q.skipped && (
+                                    <FlagScore
+                                        interviewId={id}
+                                        question={q}
+                                        flagged={report.flagged.includes(q.number)}
+                                        onFlagged={() => setReport({ ...report, flagged: [...report.flagged, q.number] })}
+                                    />
                                 )}
                                 {q.slug && !q.slug.startsWith("custom-") && (
                                     <Link className="textlink print-hide" to={`/practice?compare=${encodeURIComponent(q.slug)}`}>

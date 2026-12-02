@@ -41,13 +41,17 @@ def start(state: InterviewState, duration_minutes: int, now: datetime) -> tuple[
 
 
 def advance(
-    state: InterviewState, now: datetime, follow_up: str | None = None, challenge: str | None = None
+    state: InterviewState,
+    now: datetime,
+    follow_up: str | None = None,
+    challenge: str | None = None,
+    max_challenges: int = MAX_CHALLENGES,
 ) -> tuple[Move, InterviewState]:
     """Decide what follows the candidate's latest answer or skip.
 
     follow_up names what a vague or partial answer left out; challenge names a claim in a strong
     answer worth pushing back on. Either becomes one extra question on this question when none
-    has been asked yet and there is time; a challenge happens at most MAX_CHALLENGES times.
+    has been asked yet and there is time; a challenge happens at most max_challenges times.
     """
     if state.deadline is not None and now >= state.deadline:
         return Move(MoveKind.CLOSE, state.question_index, "time_up"), state
@@ -60,7 +64,7 @@ def advance(
                     Move(MoveKind.FOLLOW_UP, state.question_index, follow_up),
                     replace(state, follow_ups=state.follow_ups + 1),
                 )
-            if challenge and state.challenges < MAX_CHALLENGES:
+            if challenge and state.challenges < max_challenges:
                 return (
                     Move(MoveKind.CHALLENGE, state.question_index, challenge),
                     replace(state, follow_ups=state.follow_ups + 1, challenges=state.challenges + 1),

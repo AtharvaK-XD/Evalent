@@ -16,7 +16,14 @@ export type InterviewType =
     | "hr"
     | "intro"
     | "loop"
-export type Style = "standard" | "friendly" | "strict" | "rapid"
+    | "case"
+    | "takehome"
+    | "reverse"
+    | "negotiation"
+    | "group"
+export type Style = "standard" | "friendly" | "strict" | "rapid" | "pressure"
+/** The kind of company the candidate is preparing for. */
+export type Company = "any" | "product" | "service" | "startup"
 export type Status = "created" | "in_progress" | "completed"
 
 export interface Progress {
@@ -37,6 +44,7 @@ export interface Interview extends Progress {
     /** Other interviewers on a panel. */
     panel: string[]
     style: Style
+    company: Company
     has_resume: boolean
     /** This interviewer has met the candidate before. */
     remembers_you: boolean
@@ -85,6 +93,7 @@ export interface NewInterview {
     resume?: string
     panel?: string[]
     style?: Style
+    company?: Company
     project?: string
     custom_questions?: string[]
     question_slugs?: string[]
@@ -122,6 +131,8 @@ export interface DeliveryReport {
     longest_pause: number
     tips: string[]
     moments?: Moment[]
+    /** Each spoken answer: its length, pace and filler words. */
+    per_answer?: { question_number: number; seconds: number; words_per_minute: number | null; fillers: number }[]
 }
 
 export interface QuestionReport {
@@ -162,6 +173,62 @@ export interface Report {
     /** A hiring loop ends in a decision. */
     decision: "hire" | "no_hire" | null
     gaps: Gap[] | null
+    /** What the model calls cost; null in the demo, which calls no model. */
+    cost_usd: number | null
+    model_calls: number
+    /** Questions you marked as unfairly scored. */
+    flagged: number[]
+}
+
+export interface ReviewItem {
+    slug: string
+    last_score: number
+    last_day: string
+    due: string
+    due_now: boolean
+    /** 1, 2 or 3: how far up the 1, 3 and 7 day ladder it is. */
+    step: number
+    question: LibraryQuestion
+}
+
+export interface Review {
+    due: ReviewItem[]
+    upcoming: ReviewItem[]
+}
+
+export interface Weekly {
+    this_week: { interviews: number; average: number | null }
+    last_week: { interviews: number; average: number | null }
+    days: { day: string; fillers_per_minute: number | null; words_per_minute: number | null }[]
+    top_fillers: [string, number][]
+    focus: string
+    diary: { interview_id: string; date: string; role: string; type: InterviewType; interviewer: string; score: number; change: string; note: string }[]
+}
+
+export interface Story {
+    id: string
+    title: string
+    text: string
+    tags: string[]
+    created_at: string
+    /** The questions this story answers best. */
+    fits: LibraryQuestion[]
+}
+
+export interface Spending {
+    this_month_usd: number
+    per_interview_usd: number | null
+    model_calls: number
+}
+
+export interface FlaggedAnswer {
+    id: string
+    question_slug: string
+    question: string
+    answer: string
+    score: number
+    note: string
+    added: boolean
 }
 
 /** A question as the library shows it: never the interviewer's notes. */
@@ -210,6 +277,8 @@ export interface EvalItem {
     rubric_points: string[]
     answer: string
     human_score: number | null
+    /** A real answer someone marked as unfairly scored. */
+    flagged?: boolean
 }
 
 export interface EvalResult {
@@ -303,6 +372,17 @@ export const evalSet = () => json<{ items: EvalItem[]; last: EvalResult | null }
 export const saveEvalLabels = (labels: Record<string, number | null>) =>
     json<{ labelled: number; total: number }>("/admin/eval/labels", { labels })
 export const runEval = () => json<EvalResult>("/admin/eval/run", undefined, "POST")
+export const adminFlags = () => json<FlaggedAnswer[]>("/admin/flags")
+export const addFlagToEval = (id: string) => json<{ added: boolean }>("/admin/eval/add", { id })
+export const flagScore = (interviewId: string, question_number: number, note = "") =>
+    json<{ question_number: number }>(`/interviews/${encodeURIComponent(interviewId)}/flags`, { question_number, note })
+export const practiceReview = () => json<Review>("/practice/review")
+export const weeklySummary = () => json<Weekly>(`/practice/weekly?tz=${-new Date().getTimezoneOffset()}`)
+export const listStories = (role: string) => json<Story[]>(`/stories${roleQuery(role)}`)
+export const addStory = (title: string, text: string) => json<{ id: string; tags: string[] }>("/stories", { title, text })
+export const deleteStory = (id: string) => json<{ deleted: boolean }>(`/stories/${encodeURIComponent(id)}`, undefined, "DELETE")
+export const exportMyData = () => json<unknown>("/me/export")
+export const mySpending = () => json<Spending>("/me/spending")
 
 /** The role the candidate last practised for, remembered in this browser. */
 export function savedRole(): string {

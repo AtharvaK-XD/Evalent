@@ -1,8 +1,11 @@
 // /interview/:id: waiting room, the live call, and the closing transcript.
 //
-// Rules of the room: answers are spoken (there is no typing), each answer is sent once you
-// stop talking, and the call runs full screen. Leaving full screen gives a warning; the
-// fourth time ends the interview.
+// Rules of the room: answers are spoken, each answer is sent once you stop talking, and the call
+// runs full screen. Leaving full screen gives a warning; the fourth time ends the interview. If
+// speech recognition is missing or fails, a box appears so the answer can be typed instead.
+//
+// Keys during the call (not while typing): M microphone, T type instead, H hint, K time to think,
+// C captions, R transcript.
 
 import * as React from "react"
 import { measureDelivery } from "../call/delivery"
@@ -13,7 +16,7 @@ import { AVATARS, avatarById, saveAvatar, savedAvatar, type Avatar } from "../ca
 import { canListen, Listener } from "../call/listener"
 import { AnswerRecorder, keepRecordings, saveRecording, setKeepRecordings } from "../call/recordings"
 import { ACOUSTICS, RoomSound, saveSound, savedSound, type Acoustics, type SoundSettings } from "../call/roomSound"
-import { AudioPresenter, BrowserPresenter, type Presenter, type PresenterEvents, type PresenterKind } from "../call/presenters"
+import { AudioPresenter, BrowserPresenter, chooseVoice, type Presenter, type PresenterEvents, type PresenterKind } from "../call/presenters"
 import {
     askHint,
     endInterview,
@@ -30,7 +33,22 @@ import {
 } from "../lib/api"
 import { SentenceSplitter } from "../lib/sentences"
 import { LIGHTING, saveLighting, savedLighting, useStage } from "../world/Stage"
-import { CameraIcon, CameraOffIcon, CaptionsIcon, errorMessage, isSignedOut, Loading, MicIcon, Notice, TranscriptIcon, useRequireSignIn } from "../ui"
+import { OUTFITS, outfitColor, saveOutfit, savedOutfit, type OutfitKey } from "../world/outfits"
+import { saveQuality, savedQuality, type QualityChoice } from "../world/quality"
+import { savedArrival } from "../world/shots"
+import {
+    CameraIcon,
+    CameraOffIcon,
+    CaptionsIcon,
+    errorMessage,
+    isSignedOut,
+    KeyboardIcon,
+    Loading,
+    MicIcon,
+    Notice,
+    TranscriptIcon,
+    useRequireSignIn,
+} from "../ui"
 
 type Phase = "lobby" | "arriving" | "connecting" | "live" | "ended"
 const MAX_ANSWER = 4000
@@ -41,7 +59,18 @@ const WARNINGS = 3
 /** Thinking time a candidate can ask for before answering. */
 const THINK_SECONDS = 30
 /** After this long, the interviewer politely cuts in (rapid-fire interviews sooner). */
-const CUT_IN_SECONDS: Record<string, number> = { rapid: 60, strict: 120, friendly: 180, standard: 150 }
+const CUT_IN_SECONDS: Record<string, number> = { pressure: 45, rapid: 60, strict: 120, friendly: 180, standard: 150 }
+/** How much of the office you hear: crossing the floor, and at the interview table. */
+const BUSY_FLOOR = 1
+const BUSY_TABLE = 0.35
+/** What the interviewer calls across the room in the lounge arrival. */
+const CALL_OVER = "Hi there! I'm ready for you. Come on over whenever you like."
+
+/** Keys that work during the call, unless you are typing somewhere. */
+function typingInto(target: EventTarget | null): boolean {
+    const element = target as HTMLElement | null
+    return !!element && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName))
+}
 
 function clock(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
@@ -169,6 +198,16 @@ export default function Interview() {
     const [caption, setCaption] = React.useState("")
     const [captionsOn, setCaptionsOn] = React.useState(true)
     const [lighting, setLighting] = React.useState(savedLighting)
+    const [outfit, setOutfit] = React.useState<OutfitKey>(() => savedOutfit(savedAvatar().id))
+    const [quality, setQuality] = React.useState<QualityChoice>(savedQuality)
+    // Typing instead of speaking: chosen, or because speech recognition is missing or failed.
+    const [typing, setTyping] = React.useState(false)
+    const typingRef = React.useRef(false)
+    typingRef.current = typing
+    const [typed, setTyped] = React.useState("")
+    const typedBox = React.useRef<HTMLTextAreaElement>(null)
+    // A picture from the table, taken as the interview ends.
+    const [keepsake, setKeepsake] = React.useState<string | null>(null)
     const [panelOpen, setPanelOpen] = React.useState(false)
     const { world, ready: floorReady } = useStage()
     // Who is talking now: the lead, or a panelist.
@@ -229,6 +268,7 @@ export default function Interview() {
             .then((fresh) => {
                 setInterview(fresh)
                 setAvatar(avatarById(fresh.interviewer))
+                setOutfit(savedOutfit(fresh.interviewer))
                 setMessages(fresh.messages)
                 setServerSeconds(fresh.remaining_seconds)
                 setOwed(fresh.pending_reply)
@@ -246,6 +286,16 @@ export default function Interview() {
     React.useEffect(() => {
         if (phase === "lobby") world?.frame(avatar, 0.2)
     }, [phase, world, avatar])
+
+    // What your interviewer is wearing.
+    React.useEffect(() => {
+        world?.setOutfit(avatar, outfitColor(outfit))
+    }, [world, avatar, outfit])
+
+    // The office is louder crossing the floor than at the table.
+    React.useEffect(() => {
+        roomSound.current?.setBusy(phase === "arriving" ? BUSY_FLOOR : BUSY_TABLE)
+    }, [phase])
 
     // The interviewer reacts to the conversation: thinking (a look at their notes, then away) while
     // the reply is being written, and listening with small nods while you answer.
@@ -310,9 +360,11 @@ export default function Interview() {
                     setHeard(text)
                 },
                 problem: (message) => {
-                    setNotice(message)
+                    // Safe mode: the interview carries on with typed answers.
+                    setNotice(`${message} You can type your answer below instead.`)
                     setListening(false)
                     setMicBlocked(true)
+                    setTyping(true)
                 },
             })
         }
@@ -434,7 +486,28 @@ export default function Interview() {
         await presenter.current?.idle()
         if (statusRef.current === "completed") {
             await closeCall(null)
+        } else if (typingRef.current) {
+            typedBox.current?.focus()
         } else if (!document.hidden) {
+            startListening()
+        }
+    }
+
+    /** Sends what was typed in the answer box. */
+    function sendTyped() {
+        const text = typed.trim()
+        if (!text || sending.current) return
+        setTyped("")
+        void sendAnswer(text, true)
+    }
+
+    function switchToTyping(on: boolean) {
+        setTyping(on)
+        if (on) {
+            const said = stopListening()
+            if (said.trim()) setTyped((now) => (now ? `${now} ${said}` : said))
+            window.setTimeout(() => typedBox.current?.focus(), 50)
+        } else if (canAct) {
             startListening()
         }
     }
@@ -460,7 +533,7 @@ export default function Interview() {
         }
     }
 
-    async function sendAnswer(content: string) {
+    async function sendAnswer(content: string, wasTyped = false) {
         const text = content.trim().slice(0, MAX_ANSWER)
         if (!text) {
             setNotice("Nothing was heard. Answer out loud when you are ready.")
@@ -475,11 +548,11 @@ export default function Interview() {
             { id: clientId, sender: "candidate", content: text, question_index: 0, speaker: null, created_at: new Date().toISOString() },
         ])
         world?.acknowledge(speakerRef.current)
-        const delivery = {
-            ...measureDelivery(text, timingRef.current.seconds, timingRef.current.longestPause),
-            thinking: Math.round(thoughtFor.current),
-            cut_in: cutIn.current,
-        }
+        // A typed answer has no pace or filler words to measure.
+        const spoken = wasTyped
+            ? { seconds: 0, words: 0, fillers: 0, filler_words: {}, longest_pause: 0 }
+            : measureDelivery(text, timingRef.current.seconds, timingRef.current.longestPause)
+        const delivery = { ...spoken, thinking: Math.round(thoughtFor.current), cut_in: cutIn.current }
         thoughtFor.current = 0
         cutIn.current = false
         thinkingUntil.current = 0
@@ -548,6 +621,12 @@ export default function Interview() {
         if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
         setEndReason(reason)
         setAway(false)
+        // A keepsake: the table as you leave it, before the camera pulls away.
+        try {
+            setKeepsake(world?.capture() ?? null)
+        } catch {
+            setKeepsake(null)
+        }
         // A goodbye, and the camera pulls back from the table out into space.
         world?.farewell(speakerRef.current.id === avatar.id ? avatar : speakerRef.current)
         setPhase("ended")
@@ -571,12 +650,21 @@ export default function Interview() {
         saveSound(sound)
         setKeepRecordings(keep)
         enforcing.current = await enterFullscreen()
+        // Without speech recognition (or a microphone) the answers are typed, and there is nothing to record.
+        const typeOnly = !speechOk || mic.state === "blocked"
+        setTyping(typeOnly)
         // Sound has to start from the click.
         roomSound.current = new RoomSound(sound)
+        roomSound.current.setBusy(BUSY_FLOOR)
         void roomSound.current.resume()
-        if (keep) {
+        if (keep && !typeOnly) {
             recorder.current = new AnswerRecorder()
-            await recorder.current.open().catch(() => (recorder.current = null))
+            // A microphone that never answers must not keep you out of the room.
+            const opened = await Promise.race([
+                recorder.current.open().then(() => true, () => false),
+                new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 5000)),
+            ])
+            if (!opened) recorder.current = null
         }
         setPhase("arriving")
     }
@@ -591,7 +679,25 @@ export default function Interview() {
         if (!world || !floorReady) return arrived()
         world.setHandlers({ onArrive: arrived })
         world.flyTo(avatar, { seat: true, fromEntrance: true })
-        return () => world.setHandlers({})
+        // Waiting in the lounge: the interviewer calls you over from their table.
+        let timer = 0
+        if (savedArrival() === "lounge" && "speechSynthesis" in window) {
+            timer = window.setTimeout(() => {
+                const line = new SpeechSynthesisUtterance(CALL_OVER)
+                const voice = chooseVoice(avatar.voice)
+                if (voice) line.voice = voice
+                line.onstart = () => {
+                    world.face.speak(CALL_OVER)
+                    world.setSpeaking(avatar, true)
+                }
+                line.onend = line.onerror = () => world.setSpeaking(avatar, false)
+                speechSynthesis.speak(line)
+            }, 1600)
+        }
+        return () => {
+            window.clearTimeout(timer)
+            world.setHandlers({})
+        }
     }, [phase, world, floorReady, avatar])
 
     // If the floor cannot load, do not keep the candidate waiting.
@@ -632,12 +738,13 @@ export default function Interview() {
 
     React.useEffect(() => {
         if (phase !== "arriving") return
-        const timer = window.setTimeout(arrived, 16000)
+        const timer = window.setTimeout(arrived, 26000)
         return () => window.clearTimeout(timer)
     }, [phase])
 
     function chooseInterviewer(option: Avatar) {
         setAvatar(option)
+        setOutfit(savedOutfit(option.id))
         if (interview?.status !== "created") return
         setInterviewer(id, option.id)
             .then((updated) => setInterview((current) => current && { ...current, ...updated }))
@@ -716,6 +823,29 @@ export default function Interview() {
         }
     }
 
+    // Keyboard shortcuts during the call.
+    React.useEffect(() => {
+        if (phase !== "live") return
+        const onKey = (event: KeyboardEvent) => {
+            if (event.ctrlKey || event.metaKey || event.altKey || typingInto(event.target)) return
+            const key = event.key.toLowerCase()
+            const actions: Record<string, () => void> = {
+                m: () => (micBlocked ? startListening() : toggleMic()),
+                t: () => switchToTyping(!typingRef.current),
+                h: () => question && question.index >= 0 && question.hints_left > 0 && canAct && void getHint(),
+                k: () => listening && !heard && thinkingLeft === 0 && canAct && takeThinkingTime(),
+                c: () => setCaptionsOn((on) => !on),
+                r: () => setPanelOpen((open) => !open),
+            }
+            const action = actions[key]
+            if (!action) return
+            event.preventDefault()
+            action()
+        }
+        window.addEventListener("keydown", onKey)
+        return () => window.removeEventListener("keydown", onKey)
+    })
+
     async function getHint() {
         try {
             const result = await askHint(id)
@@ -768,9 +898,22 @@ export default function Interview() {
                         {interview.role}, with {avatar.name}
                     </h1>
                     <p>{endReason ?? `${avatar.name} has finished. Your feedback is being written now.`}</p>
+                    {keepsake && (
+                        <figure className="keepsake">
+                            <img src={keepsake} alt={`You and ${avatar.name} at the table`} />
+                            <figcaption>
+                                <a className="textlink" href={keepsake} download={`evalent-${avatar.id}-${new Date().toISOString().slice(0, 10)}.png`}>
+                                    Save this picture from the table
+                                </a>
+                            </figcaption>
+                        </figure>
+                    )}
                     <div className="row-actions">
                         <Link to={`/interview/${id}/report`} className="link-strong">
                             Read your feedback
+                        </Link>
+                        <Link to={`/interview/${id}/replay`} className="link-soft">
+                            Watch it back
                         </Link>
                         <Link to="/history" className="link-soft">
                             Back to my interviews
@@ -794,7 +937,8 @@ export default function Interview() {
 
     if (phase === "lobby") {
         const resuming = interview.status === "in_progress"
-        const canJoin = speechOk && mic.state === "ok"
+        const typeOnly = !speechOk || mic.state === "blocked"
+        const canJoin = typeOnly || mic.state === "ok"
         return (
             <main className="floating room-page lobby-page">
                 <div className="veil" aria-hidden="true" />
@@ -829,15 +973,38 @@ export default function Interview() {
                     </fieldset>
                     <p className="style-line">{avatar.style}</p>
 
+                    <fieldset className="pick outfits">
+                        <legend>{avatar.name}'s clothes</legend>
+                        {OUTFITS.map(([key, label, color]) => (
+                            <label key={key}>
+                                <input
+                                    type="radio"
+                                    name="outfit"
+                                    checked={outfit === key}
+                                    onChange={() => {
+                                        setOutfit(key)
+                                        saveOutfit(avatar.id, key)
+                                    }}
+                                />
+                                <span>
+                                    {color && <i className="swatch" style={{ background: color }} aria-hidden="true" />}
+                                    {label}
+                                </span>
+                            </label>
+                        ))}
+                    </fieldset>
+
                     <ul className="checks">
                         <li className={speechOk ? "ok" : "bad"}>
-                            {speechOk ? "This browser can hear your answers." : "This browser cannot turn speech into text. Use Chrome or Edge."}
+                            {speechOk
+                                ? "This browser can hear your answers."
+                                : "This browser cannot turn speech into text, so you will type your answers. Chrome or Edge can listen."}
                         </li>
                         <li className={mic.state === "ok" ? "ok" : mic.state === "blocked" ? "bad" : ""}>
                             {mic.state === "ok"
                                 ? "Microphone working. Say something to test it."
                                 : mic.state === "blocked"
-                                  ? "Microphone blocked. Allow it in the address bar and reload."
+                                  ? "Microphone blocked, so you will type your answers. To speak, allow it in the address bar and reload."
                                   : "Checking your microphone…"}
                             {mic.state === "ok" && (
                                 <span className="meter" aria-hidden="true">
@@ -885,6 +1052,28 @@ export default function Interview() {
                                 </label>
                             ))}
                         </div>
+                        <div className="sound-row" role="radiogroup" aria-label="Picture">
+                            {(
+                                [
+                                    ["auto", "Smooth: adjusts to this computer"],
+                                    ["sharpest", "Sharpest: full resolution, may be slower"],
+                                ] as const
+                            ).map(([key, label]) => (
+                                <label key={key}>
+                                    <input
+                                        type="radio"
+                                        name="quality"
+                                        checked={quality === key || (key === "auto" && quality !== "sharpest")}
+                                        onChange={() => {
+                                            setQuality(key)
+                                            saveQuality(key)
+                                            world?.setQuality(key)
+                                        }}
+                                    />
+                                    {label}
+                                </label>
+                            ))}
+                        </div>
                         <label className="check">
                             <input type="checkbox" checked={sound.ambience} onChange={(e) => setSound({ ...sound, ambience: e.target.checked })} />
                             Quiet office sounds in the background
@@ -896,8 +1085,11 @@ export default function Interview() {
                     </fieldset>
 
                     <p className="rules-line">
-                        You answer out loud; there is no typing. Stop talking for about three seconds and your answer is sent. The call
-                        runs full screen: leaving it gives a warning, and after {WARNINGS} warnings the next exit ends the interview.
+                        {typeOnly
+                            ? "You will type each answer and press Send. "
+                            : "You answer out loud. Stop talking for about three seconds and your answer is sent. If listening fails, a box appears so you can type instead. "}
+                        The call runs full screen: leaving it gives a warning, and after {WARNINGS} warnings the next exit ends the interview.
+                        During the call, M mutes, T switches to typing, H asks for a hint and K takes time to think.
                         {warnings > 0 && ` You have used ${warnings} of ${WARNINGS}.`}
                     </p>
 
@@ -935,7 +1127,7 @@ export default function Interview() {
     const status = busy
         ? `${avatar.name} is thinking…`
         : speaking
-          ? `${avatar.name} is speaking`
+          ? `${speakerRef.current.name} is speaking`
           : listening
             ? "Listening to you"
             : micBlocked
@@ -943,7 +1135,7 @@ export default function Interview() {
               : ""
 
     return (
-        <main className="floating room-page call-room" aria-label="Interview">
+        <main className="floating room-page call-room" aria-label="Interview" aria-keyshortcuts="M T H K C R">
             <header className="call-top">
                 <div className="who">
                     <strong>
@@ -1004,9 +1196,52 @@ export default function Interview() {
                     ) : caption ? (
                         <p>{caption}</p>
                     ) : listening ? (
-                        <p className="mine hint">Answer out loud when you are ready.</p>
+                        <p className="mine hint">
+                            {interview.type === "reverse"
+                                ? "Ask your question out loud when you are ready."
+                                : interview.type === "group"
+                                  ? "Give your view out loud when you are ready."
+                                  : "Answer out loud when you are ready."}
+                        </p>
                     ) : null}
                 </div>
+            )}
+
+            {typing && phase === "live" && interview.status === "in_progress" && (
+                <form
+                    className="typed-answer"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        sendTyped()
+                    }}
+                >
+                    <label htmlFor="typed">{interview.type === "reverse" ? "Your question" : "Your answer"}</label>
+                    <textarea
+                        id="typed"
+                        ref={typedBox}
+                        value={typed}
+                        maxLength={MAX_ANSWER}
+                        disabled={!canAct}
+                        placeholder={canAct ? "Type here. Ctrl+Enter sends it." : `${avatar.name} is speaking…`}
+                        onChange={(e) => setTyped(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                e.preventDefault()
+                                sendTyped()
+                            }
+                        }}
+                    />
+                    <div className="typed-actions">
+                        {speechOk && (
+                            <button type="button" className="link-soft" onClick={() => switchToTyping(false)}>
+                                Speak instead
+                            </button>
+                        )}
+                        <button type="submit" className="link-strong" disabled={!canAct || !typed.trim()}>
+                            Send
+                        </button>
+                    </div>
+                </form>
             )}
 
             {listening && heard && quietFor > 0.25 && (
@@ -1063,6 +1298,7 @@ export default function Interview() {
                         type="button"
                         className={`glyph ${listening ? "on" : "off"}`}
                         aria-label={listening ? "Mute microphone" : "Unmute and answer"}
+                        aria-keyshortcuts="M"
                         aria-pressed={listening}
                         disabled={interview.status !== "in_progress" || busy}
                         onClick={micBlocked ? startListening : toggleMic}
@@ -1081,6 +1317,7 @@ export default function Interview() {
                         type="button"
                         className={`glyph ${captionsOn ? "on" : ""}`}
                         aria-label="Captions"
+                        aria-keyshortcuts="C"
                         aria-pressed={captionsOn}
                         onClick={() => setCaptionsOn(!captionsOn)}
                     >
@@ -1090,10 +1327,22 @@ export default function Interview() {
                         type="button"
                         className={`glyph ${panelOpen ? "on" : ""}`}
                         aria-label="Transcript"
+                        aria-keyshortcuts="R"
                         aria-pressed={panelOpen}
                         onClick={() => setPanelOpen(!panelOpen)}
                     >
                         <TranscriptIcon />
+                    </button>
+                    <button
+                        type="button"
+                        className={`glyph ${typing ? "on" : ""}`}
+                        aria-label={typing ? "Speak instead of typing" : "Type instead of speaking"}
+                        aria-keyshortcuts="T"
+                        aria-pressed={typing}
+                        title="Type instead (T)"
+                        onClick={() => switchToTyping(!typing)}
+                    >
+                        <KeyboardIcon />
                     </button>
                     <button type="button" className="link-soft leave" onClick={leave}>
                         {confirmEnd ? "End the interview?" : "End"}
@@ -1112,13 +1361,14 @@ export default function Interview() {
                                     className="link-soft"
                                     disabled={!canAct || question.hints_left <= 0}
                                     onClick={getHint}
-                                    title="Hints are noted in your feedback"
+                                    aria-keyshortcuts="H"
+                                    title="Hints are noted in your feedback (H)"
                                 >
                                     {question.hints_left > 0 ? `Hint (${question.hints_left})` : "No hints left"}
                                 </button>
                             )}
                             {listening && !heard && thinkingLeft === 0 && (
-                                <button type="button" className="link-soft" disabled={!canAct} onClick={takeThinkingTime}>
+                                <button type="button" className="link-soft" disabled={!canAct} onClick={takeThinkingTime} aria-keyshortcuts="K">
                                     Time to think
                                 </button>
                             )}

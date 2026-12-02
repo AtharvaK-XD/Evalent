@@ -50,7 +50,7 @@ export default function SignIn() {
         <div className="floating">
             <Masthead />
             <div className="veil" aria-hidden="true" />
-            <main className="split">
+            <main id="main" className="split">
                 <section className="statement">
                     <p className="serif">
                         Practise the interview <em>you are worried about.</em>

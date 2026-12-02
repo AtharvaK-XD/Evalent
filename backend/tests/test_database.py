@@ -18,8 +18,10 @@ from app.domain import (
     Level,
     LLMCall,
     Message,
+    ScoreFlag,
     Sender,
     Status,
+    Story,
     utcnow,
 )
 from app.questions import load_seed_questions
@@ -80,6 +82,7 @@ async def test_migration_repository_and_row_level_security(database_url):
                 "0003_interviewers_and_reports.sql",
                 "0004_resume_panel_coaching.sql",
                 "0005_rounds_practice.sql",
+                "0006_more_rounds_stories_flags.sql",
             ]
             assert await apply(connection) == []
             await connection.execute(
@@ -130,6 +133,20 @@ async def test_migration_repository_and_row_level_security(database_url):
             LLMCall("interviewer", "claude-sonnet-5-5", "ok", 900, interview.id, ALICE, cost_usd=0.0032)
         )
         assert float(await pool.fetchval("select cost_usd from public.llm_calls")) == 0.0032
+        assert [c.cost_usd for c in await repo.list_llm_calls_for(interview_id=interview.id)] == [0.0032]
+        assert await repo.list_llm_calls_for(user_id=BOB) == []
+
+        # Prepared stories and unfair-score flags belong to one person; a second flag replaces the first.
+        story = Story(user_id=ALICE, title="Outage", text="I owned the fix.", tags=["ownership"])
+        await repo.save_story(story)
+        assert [s.title for s in await repo.list_stories(ALICE)] == ["Outage"]
+        assert await repo.delete_story(BOB, story.id) is False
+        await repo.save_flag(ScoreFlag(user_id=ALICE, interview_id=interview.id, question_number=1, score=3))
+        await repo.save_flag(
+            ScoreFlag(user_id=ALICE, interview_id=interview.id, question_number=1, score=3, note="Harsh")
+        )
+        assert [f.note for f in await repo.list_flags(interview_id=interview.id)] == ["Harsh"]
+        assert await repo.list_flags(user_id=BOB) == []
 
         # What a browser holding Bob's or Alice's token can do directly.
         async with pool.acquire() as connection:
@@ -138,6 +155,8 @@ async def test_migration_repository_and_row_level_security(database_url):
                 await connection.execute("select set_config('request.jwt.claim.sub', $1, false)", user)
                 assert await connection.fetchval("select count(*) from public.interviews") == expected
                 assert await connection.fetchval("select count(*) from public.messages") == expected * 2
+                assert await connection.fetchval("select count(*) from public.stories") == expected
+                assert await connection.fetchval("select count(*) from public.score_flags") == expected
                 # Rubrics and telemetry are never readable.
                 assert await connection.fetchval("select count(*) from public.questions") == 0
                 assert await connection.fetchval("select count(*) from public.llm_calls") == 0

@@ -15,6 +15,11 @@ export const TYPE_LABELS = {
     hr: "HR and salary",
     intro: "Tell me about yourself",
     loop: "Full hiring loop",
+    case: "Case study",
+    takehome: "Take-home review",
+    reverse: "Reverse interview",
+    negotiation: "Salary negotiation",
+    group: "Group discussion",
 } as const
 
 export const STYLE_LABELS = {
@@ -22,6 +27,14 @@ export const STYLE_LABELS = {
     friendly: "Friendly",
     strict: "Strict",
     rapid: "Rapid-fire",
+    pressure: "Pressure",
+} as const
+
+export const COMPANY_LABELS = {
+    any: "Any company",
+    product: "Product company",
+    service: "IT services company",
+    startup: "Startup",
 } as const
 
 export const LEVEL_LABELS = { intern: "Intern", junior: "Junior", mid: "Mid-level", senior: "Senior" } as const
@@ -51,6 +64,9 @@ export function Masthead({ signedIn = false }: { signedIn?: boolean }) {
     const navigate = useNavigate()
     return (
         <header className="masthead">
+            <a className="skip-link" href="#main">
+                Skip to content
+            </a>
             <div className="wrap">
                 <Link to="/" className="wordmark">
                     Evalent
@@ -120,7 +136,7 @@ export function Loading({ problem }: { problem?: string | null }) {
     return (
         <>
             <Masthead />
-            <main className="wrap" style={{ padding: "64px 0" }}>
+            <main id="main" className="wrap" style={{ padding: "64px 0" }}>
                 {problem ? <Notice kind="error">{problem}</Notice> : <p className="eyebrow">Loading…</p>}
             </main>
         </>

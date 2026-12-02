@@ -1,0 +1,563 @@
+[
+  {
+    "slug": "case-sales-drop",
+    "role": "general",
+    "qtype": "case",
+    "topic": "diagnosis",
+    "difficulty": "medium",
+    "text": "Weekly sales at an online shop dropped twenty percent last week. Walk me through what you would check, in order.",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Checks whether the data itself is wrong before blaming the business",
+      "Splits the drop by segment, channel, product or region",
+      "Separates internal causes such as a release or pricing from outside ones such as the season",
+      "Says what they would do first and why"
+    ]
+  },
+  {
+    "slug": "case-signups-flat",
+    "role": "general",
+    "qtype": "case",
+    "topic": "growth",
+    "difficulty": "medium",
+    "text": "Sign-ups to a free app have been flat for three months while marketing spend went up. What is going on, and what would you do?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Looks at the funnel step by step to find where people drop",
+      "Questions whether the extra spend reaches the right people",
+      "Proposes one or two tests with a clear measure",
+      "Prioritises by likely impact and effort"
+    ]
+  },
+  {
+    "slug": "case-delivery-late",
+    "role": "general",
+    "qtype": "case",
+    "topic": "operations",
+    "difficulty": "medium",
+    "text": "A food delivery company's late deliveries doubled in one city. How would you find the cause?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Defines late and checks how it is measured",
+      "Breaks it down by time of day, area, restaurant and rider",
+      "Considers an imbalance between orders and riders",
+      "Ends with a concrete next step"
+    ]
+  },
+  {
+    "slug": "case-price-rise",
+    "role": "general",
+    "qtype": "case",
+    "topic": "pricing",
+    "difficulty": "medium",
+    "text": "A subscription product wants to raise its price by fifteen percent. How would you decide whether to do it?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Considers how many customers might leave and what that costs",
+      "Uses evidence such as past price changes or a small test",
+      "Thinks about different customer segments",
+      "Gives a clear recommendation with the risk named"
+    ]
+  },
+  {
+    "slug": "case-new-city",
+    "role": "general",
+    "qtype": "case",
+    "topic": "market entry",
+    "difficulty": "medium",
+    "text": "A ride-sharing startup is choosing which new city to launch in next. How would you choose?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Lists a few clear criteria such as demand, competition and regulation",
+      "Explains how to estimate demand roughly",
+      "Weighs the criteria instead of only listing them",
+      "Suggests a small first step to reduce risk"
+    ]
+  },
+  {
+    "slug": "case-churn-up",
+    "role": "general",
+    "qtype": "case",
+    "topic": "retention",
+    "difficulty": "medium",
+    "text": "Customers cancelling a business software product went from three to five percent a month. What do you look at?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Finds which customers are leaving by size, age and plan",
+      "Uses cancellation reasons and product usage before they left",
+      "Separates a product problem from a service or price one",
+      "Proposes how to keep the riskiest accounts"
+    ]
+  },
+  {
+    "slug": "case-feature-impact",
+    "role": "general",
+    "qtype": "case",
+    "topic": "measurement",
+    "difficulty": "medium",
+    "text": "The team shipped a new search feature. How would you tell whether it worked?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Defines success before looking at the numbers",
+      "Chooses a main measure and a guard-rail measure",
+      "Prefers a controlled comparison over before and after",
+      "Says how long to wait and what would change the decision"
+    ]
+  },
+  {
+    "slug": "case-estimate-cafes",
+    "role": "general",
+    "qtype": "case",
+    "topic": "estimation",
+    "difficulty": "easy",
+    "text": "Roughly how many coffee shops are there in a city of five million people? Talk me through your estimate.",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Breaks the estimate into a few clear steps",
+      "States each assumption out loud",
+      "Does the arithmetic correctly and rounds sensibly",
+      "Sanity-checks the final number"
+    ]
+  },
+  {
+    "slug": "case-support-tickets",
+    "role": "general",
+    "qtype": "case",
+    "topic": "operations",
+    "difficulty": "medium",
+    "text": "Support tickets rose forty percent after a release, but nothing is obviously broken. What do you do?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Groups the tickets by topic to find the pattern",
+      "Links the topics to what changed in the release",
+      "Separates confusion from real bugs",
+      "Proposes a quick fix and a lasting one"
+    ]
+  },
+  {
+    "slug": "case-two-features",
+    "role": "general",
+    "qtype": "case",
+    "topic": "decision",
+    "difficulty": "medium",
+    "text": "Your team can build either a feature large customers keep asking for, or one that would bring in new small customers. How do you choose?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Compares the value and the cost of each",
+      "Uses evidence such as revenue at risk or market size",
+      "Considers strategy and what the team can deliver",
+      "Makes a decision and says what would change it"
+    ]
+  },
+  {
+    "slug": "case-da-dashboard",
+    "role": "data_analyst",
+    "qtype": "case",
+    "topic": "analysis",
+    "difficulty": "medium",
+    "text": "A manager says the dashboard numbers do not match the finance report. How do you find out why?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Compares definitions, time zones, filters and refresh times",
+      "Reconciles a small sample row by row",
+      "Finds the source of truth with the people who own it",
+      "Fixes it and writes down the definition"
+    ]
+  },
+  {
+    "slug": "case-da-ab-test",
+    "role": "data_analyst",
+    "qtype": "case",
+    "topic": "experiments",
+    "difficulty": "medium",
+    "text": "An A/B test shows the new checkout lifts conversion by two percent, but only on mobile. What do you tell the team?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Checks sample size and significance for the mobile group",
+      "Warns about slicing many segments after the fact",
+      "Considers why mobile might really differ",
+      "Recommends a clear next step"
+    ]
+  },
+  {
+    "slug": "case-pm-engagement",
+    "role": "product_manager",
+    "qtype": "case",
+    "topic": "product",
+    "difficulty": "medium",
+    "text": "Daily active users of a messaging app fell after a redesign, but time spent per user rose. Was the redesign good?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Explains how both numbers can move this way",
+      "Looks at which users left and which stayed",
+      "Ties the answer to what the product is trying to achieve",
+      "Proposes what to change or test next"
+    ]
+  },
+  {
+    "slug": "case-pm-prioritise",
+    "role": "product_manager",
+    "qtype": "case",
+    "topic": "prioritisation",
+    "difficulty": "medium",
+    "text": "You have five feature requests and room for two this quarter. How do you pick?",
+    "rubric_points": [
+      "Asks clarifying questions before diving in",
+      "Uses a clear way to compare value against effort",
+      "Involves evidence and the people affected",
+      "Considers dependencies and risk",
+      "Explains how to say no to the rest"
+    ]
+  },
+  {
+    "slug": "takehome-overview",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "structure",
+    "difficulty": "easy",
+    "text": "Walk me through how your submission is organised, as if I were about to change it.",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Explains the main parts and how they connect",
+      "Says where to start reading",
+      "Admits what is unfinished"
+    ]
+  },
+  {
+    "slug": "takehome-tradeoff",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "trade-offs",
+    "difficulty": "medium",
+    "text": "Which trade-off did you make because of the time limit, and what would you do with another day?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Names a real trade-off, not a generic one",
+      "Explains why it was acceptable for now",
+      "Has a clear plan for the extra day"
+    ]
+  },
+  {
+    "slug": "takehome-testing",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "testing",
+    "difficulty": "medium",
+    "text": "How did you test it, and what is the riskiest part that is not tested yet?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Describes the tests they actually wrote or ran",
+      "Identifies the riskiest untested part honestly",
+      "Says how they would test that part"
+    ]
+  },
+  {
+    "slug": "takehome-scale",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "scaling",
+    "difficulty": "medium",
+    "text": "What would break first if a hundred times more people used what you built?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Names a specific bottleneck",
+      "Explains why it breaks",
+      "Proposes a proportionate fix"
+    ]
+  },
+  {
+    "slug": "takehome-choice",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "decisions",
+    "difficulty": "medium",
+    "text": "Pick one design choice in your submission that someone could disagree with, and defend it.",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Picks a choice with a real alternative",
+      "Gives the reasoning and the cost",
+      "Stays open to the other view"
+    ]
+  },
+  {
+    "slug": "takehome-bug",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "quality",
+    "difficulty": "medium",
+    "text": "If I found a bug in your submission tomorrow, where would you guess it is, and why?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Points to a part that is genuinely fragile",
+      "Explains the failure case",
+      "Says how they would make it safer"
+    ]
+  },
+  {
+    "slug": "takehome-readme",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "communication",
+    "difficulty": "easy",
+    "text": "What should the next person know before running or changing your code?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Covers how to run it and its assumptions",
+      "Mentions known limits",
+      "Is clear and short"
+    ]
+  },
+  {
+    "slug": "takehome-requirements",
+    "role": "general",
+    "qtype": "takehome",
+    "topic": "requirements",
+    "difficulty": "medium",
+    "text": "Was any part of the brief unclear? What did you assume, and how would you check it with us?",
+    "rubric_points": [
+      "Refers to specific parts of their own submission",
+      "Names a real ambiguity",
+      "States the assumption made",
+      "Says how they would confirm it with the team"
+    ]
+  },
+  {
+    "slug": "reverse-1",
+    "role": "general",
+    "qtype": "reverse",
+    "topic": "your questions",
+    "difficulty": "easy",
+    "text": "Invite the candidate to ask their first question about the role, the team or the work.",
+    "rubric_points": [
+      "Asks about the work itself, not only perks",
+      "Shows they understood the role or company",
+      "Asks something open that only this interviewer can answer",
+      "Listens to the answer and follows up on it"
+    ]
+  },
+  {
+    "slug": "reverse-2",
+    "role": "general",
+    "qtype": "reverse",
+    "topic": "your questions",
+    "difficulty": "easy",
+    "text": "Invite their next question.",
+    "rubric_points": [
+      "Asks about the work itself, not only perks",
+      "Shows they understood the role or company",
+      "Asks something open that only this interviewer can answer",
+      "Builds on what they have already heard"
+    ]
+  },
+  {
+    "slug": "reverse-3",
+    "role": "general",
+    "qtype": "reverse",
+    "topic": "your questions",
+    "difficulty": "easy",
+    "text": "Invite another question, perhaps about how success is measured or how the team works.",
+    "rubric_points": [
+      "Asks about the work itself, not only perks",
+      "Shows they understood the role or company",
+      "Asks something open that only this interviewer can answer",
+      "Asks how success or growth is judged"
+    ]
+  },
+  {
+    "slug": "reverse-4",
+    "role": "general",
+    "qtype": "reverse",
+    "topic": "your questions",
+    "difficulty": "easy",
+    "text": "Invite one more question.",
+    "rubric_points": [
+      "Asks about the work itself, not only perks",
+      "Shows they understood the role or company",
+      "Asks something open that only this interviewer can answer",
+      "Avoids questions the job advert already answers"
+    ]
+  },
+  {
+    "slug": "reverse-5",
+    "role": "general",
+    "qtype": "reverse",
+    "topic": "your questions",
+    "difficulty": "easy",
+    "text": "Invite their last question.",
+    "rubric_points": [
+      "Asks about the work itself, not only perks",
+      "Shows they understood the role or company",
+      "Asks something open that only this interviewer can answer",
+      "Ends on a question about next steps or open concerns"
+    ]
+  },
+  {
+    "slug": "negotiation-1",
+    "role": "general",
+    "qtype": "negotiation",
+    "topic": "the offer",
+    "difficulty": "medium",
+    "text": "Make the opening offer a little below what someone at this level would expect, and ask how it sounds.",
+    "rubric_points": [
+      "Stays polite and confident",
+      "Anchors on the value they bring, not on personal need",
+      "Does not accept or reject on the spot",
+      "Asks about the full package or gives a researched range"
+    ]
+  },
+  {
+    "slug": "negotiation-2",
+    "role": "general",
+    "qtype": "negotiation",
+    "topic": "pushback",
+    "difficulty": "medium",
+    "text": "Say the budget for the role is fixed and ask whether they can work with the number.",
+    "rubric_points": [
+      "Stays polite and confident",
+      "Anchors on the value they bring, not on personal need",
+      "Tests whether the budget is truly fixed",
+      "Makes a specific counter with a reason"
+    ]
+  },
+  {
+    "slug": "negotiation-3",
+    "role": "general",
+    "qtype": "negotiation",
+    "topic": "other terms",
+    "difficulty": "medium",
+    "text": "Offer something other than salary instead, such as a joining bonus, extra leave or an early review.",
+    "rubric_points": [
+      "Stays polite and confident",
+      "Anchors on the value they bring, not on personal need",
+      "Weighs the alternative honestly",
+      "Asks for the terms in writing or a clear review date"
+    ]
+  },
+  {
+    "slug": "negotiation-4",
+    "role": "general",
+    "qtype": "negotiation",
+    "topic": "closing",
+    "difficulty": "medium",
+    "text": "Ask them to decide today because other candidates are waiting.",
+    "rubric_points": [
+      "Stays polite and confident",
+      "Anchors on the value they bring, not on personal need",
+      "Resists pressure without losing goodwill",
+      "Asks for a reasonable deadline",
+      "Ends with a clear summary of what was agreed"
+    ]
+  },
+  {
+    "slug": "gd-remote-work",
+    "role": "general",
+    "qtype": "group",
+    "topic": "work",
+    "difficulty": "medium",
+    "text": "Should remote work be the default for software teams?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-ai-jobs",
+    "role": "general",
+    "qtype": "group",
+    "topic": "technology",
+    "difficulty": "medium",
+    "text": "Will AI create more jobs than it removes in the next ten years?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-exams",
+    "role": "general",
+    "qtype": "group",
+    "topic": "education",
+    "difficulty": "medium",
+    "text": "Should university admissions depend less on entrance exams?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-four-day",
+    "role": "general",
+    "qtype": "group",
+    "topic": "work",
+    "difficulty": "medium",
+    "text": "Should companies move to a four-day working week?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-social-media",
+    "role": "general",
+    "qtype": "group",
+    "topic": "society",
+    "difficulty": "medium",
+    "text": "Has social media done more harm than good for young people?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-startups",
+    "role": "general",
+    "qtype": "group",
+    "topic": "careers",
+    "difficulty": "medium",
+    "text": "Is it better for a graduate to join a startup or a large company?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-cashless",
+    "role": "general",
+    "qtype": "group",
+    "topic": "economy",
+    "difficulty": "medium",
+    "text": "Should cities aim to become fully cashless?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  },
+  {
+    "slug": "gd-electric",
+    "role": "general",
+    "qtype": "group",
+    "topic": "environment",
+    "difficulty": "medium",
+    "text": "Should petrol cars be banned in big cities within ten years?",
+    "rubric_points": [
+      "Takes a clear position with reasons",
+      "Builds on or answers what others said",
+      "Gives others room and stays respectful",
+      "Summarises or moves the group toward a conclusion"
+    ]
+  }
+]

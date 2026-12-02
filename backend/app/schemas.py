@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.domain import Interview, InterviewType, Level, Message, Report, Style
+from app.domain import CompanyStyle, Interview, InterviewType, Level, Message, Report, Style
 from app.personas import DEFAULT_INTERVIEWER, InterviewerId
 from app.services.interviews import progress, reply_is_pending
 
@@ -34,7 +34,9 @@ class CreateInterviewIn(BaseModel):
     # Up to two more interviewers for a panel.
     panel: list[InterviewerId] = Field(default_factory=list, max_length=4)
     style: Style = Style.STANDARD
-    # Notes, README or code of a project, for a project deep dive.
+    # The kind of company the candidate is preparing for, which shapes what the interviewer stresses.
+    company: CompanyStyle = CompanyStyle.ANY
+    # Notes, README or code of a project (a project deep dive), or a take-home submission.
     project: str | None = Field(default=None, max_length=MAX_PROJECT_CHARS)
     # The candidate's own questions, asked instead of the bank's.
     custom_questions: list[QuestionText] = Field(default_factory=list, max_length=10)
@@ -91,6 +93,7 @@ class InterviewOut(BaseModel):
     interviewer: str
     panel: list[str] = []
     style: str = "standard"
+    company: str = "any"
     has_resume: bool = False
     remembers_you: bool
     score: int | None = None
@@ -109,6 +112,7 @@ class InterviewOut(BaseModel):
             interviewer=interview.interviewer,
             panel=interview.panel,
             style=interview.options.get("style", "standard"),
+            company=interview.options.get("company", "any"),
             has_resume=bool(interview.resume),
             remembers_you=interview.memory is not None,
             score=score,
@@ -193,6 +197,11 @@ class ReportOut(BaseModel):
     decision: str | None = None
     # What the job description asks for that the resume does or does not show.
     gaps: list[dict] | None = None
+    # What the model calls for this interview cost (None in the demo, which calls no model).
+    cost_usd: float | None = None
+    model_calls: int = 0
+    # Questions the candidate marked as unfairly scored.
+    flagged: list[int] = []
 
     @classmethod
     def of(
@@ -201,9 +210,14 @@ class ReportOut(BaseModel):
         delivery: dict | None = None,
         interview: Interview | None = None,
         gaps: list[dict] | None = None,
+        cost: dict | None = None,
+        flagged: list[int] | None = None,
     ) -> "ReportOut":
         loop = interview is not None and interview.type is InterviewType.LOOP
         return cls(
+            cost_usd=(cost or {}).get("cost_usd"),
+            model_calls=(cost or {}).get("model_calls", 0),
+            flagged=flagged or [],
             type=interview.type.value if interview else None,
             decision=("hire" if report.overall_score >= 65 else "no_hire") if loop else None,
             gaps=gaps,
@@ -236,3 +250,13 @@ class GapsIn(BaseModel):
 
 class ProjectFetchIn(BaseModel):
     url: str = Field(max_length=300)
+
+
+class StoryIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class FlagIn(BaseModel):
+    question_number: int = Field(ge=1, le=50)
+    note: str = Field(default="", max_length=500)

@@ -112,3 +112,34 @@ export function attachSway(material: THREE.MeshPhysicalMaterial) {
     material.customProgramCacheKey = () => "evalent-hair-sway"
     return offset
 }
+
+/**
+ * A copy of a clothing material whose fabric takes another colour. Rocketbox bodies keep the suit,
+ * shirt, tie and hands in one texture, so only dark, plain fabric is recoloured: skin, white
+ * shirts and colourful details (a red tie) keep their own colour. Shading in the texture is kept.
+ */
+export function outfitMaterial(base: THREE.MeshPhysicalMaterial) {
+    const material = base.clone()
+    const tint = { value: new THREE.Color() }
+    material.userData.tint = tint
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.uTint = tint
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uTint;").replace(
+            "#include <map_fragment>",
+            `#include <map_fragment>
+            {
+                vec3 c = diffuseColor.rgb;
+                float lum = dot(c, vec3(0.299, 0.587, 0.114));
+                float hi = max(c.r, max(c.g, c.b));
+                float sat = hi > 0.002 ? (hi - min(c.r, min(c.g, c.b))) / hi : 0.0;
+                float skin = step(c.b + 0.05, c.r) * step(c.g, c.r) * smoothstep(0.08, 0.16, lum);
+                float white = smoothstep(0.3, 0.5, lum);
+                float colourful = smoothstep(0.45, 0.7, sat) * smoothstep(0.02, 0.06, lum);
+                float fabric = 1.0 - max(skin, max(white, colourful));
+                diffuseColor.rgb = mix(c, uTint * (0.1 + lum * 2.4), fabric);
+            }`,
+        )
+    }
+    material.customProgramCacheKey = () => "evalent-outfit"
+    return material
+}

@@ -10,3 +10,4 @@ web/dist/
 *.log
 .claude/
 web/.shots/
+backend/data/eval/flagged.jsonl

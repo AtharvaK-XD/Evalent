@@ -1,15 +1,16 @@
-"""Practice between interviews, the SQL sandbox, reading a public GitHub project, and deleting
-your data."""
+"""Practice between interviews, prepared stories, the SQL sandbox, reading a public GitHub project,
+and keeping or deleting your data."""
 
 import asyncio
 import re
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app import sql_sandbox
 from app.auth import CurrentUser, get_current_user
-from app.schemas import GapsIn, ProjectFetchIn, SqlIn
+from app.schemas import GapsIn, ProjectFetchIn, SqlIn, StoryIn
 from app.services.practice import PracticeService, _public
 
 router = APIRouter(tags=["practice"])
@@ -61,6 +62,76 @@ async def attempts(
     if not re.fullmatch(r"[a-z0-9-]{2,80}", slug):
         raise HTTPException(404, "Question not found")
     return await practice.attempts(user.id, slug)
+
+
+@router.get("/practice/review")
+async def review(
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> dict:
+    """Questions answered badly, due again after 1, 3 and 7 days until answered well."""
+    return await practice.review(user.id)
+
+
+@router.get("/practice/weekly")
+async def weekly(
+    tz: int = Query(default=0, ge=-840, le=840),
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> dict:
+    """This week against last week, filler words by day, one thing to work on, and a diary.
+
+    tz is the browser's offset from UTC in minutes, so days start at the person's midnight.
+    """
+    return await practice.weekly(user.id, tz)
+
+
+@router.get("/stories")
+async def stories(
+    role: str = Role,
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> list[dict]:
+    """Your prepared stories, with their themes and the questions each answers best."""
+    return await practice.stories(user.id, role)
+
+
+@router.post("/stories", status_code=201)
+async def add_story(
+    body: StoryIn,
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> dict:
+    if len(await practice.repo.list_stories(user.id)) >= 50:
+        raise HTTPException(409, "You can keep up to 50 stories. Delete one first.")
+    story = await practice.add_story(user.id, body.title, body.text)
+    return {"id": story.id, "tags": story.tags}
+
+
+@router.delete("/stories/{story_id}")
+async def delete_story(
+    story_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> dict:
+    if not await practice.delete_story(user.id, str(story_id)):
+        raise HTTPException(404, "Story not found")
+    return {"deleted": True}
+
+
+@router.get("/me/export")
+async def export_my_data(
+    user: CurrentUser = Depends(get_current_user),
+    practice: PracticeService = Depends(get_practice),
+) -> dict:
+    """Every interview, transcript, report and story of the signed-in person, to keep as a file."""
+    return await practice.export(user.id)
+
+
+@router.get("/me/spending")
+async def my_spending(user: CurrentUser = Depends(get_current_user), request: Request = None) -> dict:
+    """What your interviews have cost in model calls (zero in the demo)."""
+    return await request.app.state.service.spending(user.id)
 
 
 @router.post("/resumes/gaps")

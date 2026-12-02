@@ -26,6 +26,29 @@ const VISEME_MORPH: Record<Viseme, string> = {
     U: "AA_VI_14",
 }
 const OPEN_VOWELS = new Set<Viseme>(["AA", "O", "E", "U"])
+/** How far each shape goes: closed lips close fully, open vowels open wide, the rest less. */
+const PEAK: Record<Viseme, number> = {
+    rest: 0,
+    MBP: 1,
+    FV: 0.85,
+    TH: 0.6,
+    L: 0.6,
+    K: 0.55,
+    CH: 0.75,
+    S: 0.65,
+    R: 0.6,
+    AA: 0.92,
+    E: 0.75,
+    I: 0.7,
+    O: 0.85,
+    U: 0.8,
+}
+
+/** A steady pseudo-random 0..1 for a sound, so stressed syllables open a little wider. */
+function stress(start: number) {
+    const x = Math.sin(start * 12.9898) * 43758.5453
+    return x - Math.floor(x)
+}
 
 // ARKit shapes by number: 01/02 brow down, 03 brow inner up, 04/05 brow outer up, 07/08 cheek
 // squint, 09/10 blink, 19/20 eye squint, 21/22 eye wide, 25 jaw open, 28/29 dimple, 30/31 frown,
@@ -101,18 +124,31 @@ export class FaceRig {
 
     update(dt: number, now: number, voice: FaceDriver | null, speaking: boolean) {
         if (!this.active) return
-        // Lips: the current viseme rises fast and falls a little slower, like real coarticulation.
+        // Lips: the current shape rises fast and falls a little slower; near its end the next shape
+        // starts to form, as real speech runs sounds together.
         const sample = speaking ? voice?.sample(performance.now()) : undefined
         const viseme = sample?.segment.viseme
-        const target = viseme ? VISEME_MORPH[viseme] : null
+        const mouth = new Map<string, number>()
+        if (sample && viseme && viseme !== "rest") {
+            const lean = sample.next ? THREE.MathUtils.smoothstep(sample.progress, 0.6, 1) * 0.45 : 0
+            const emphasis = 0.86 + stress(sample.segment.start) * 0.2
+            mouth.set(VISEME_MORPH[viseme], PEAK[viseme] * emphasis * (1 - lean))
+            const next = sample.next?.viseme
+            if (next && next !== "rest") {
+                const id = VISEME_MORPH[next]
+                mouth.set(id, Math.max(mouth.get(id) ?? 0, PEAK[next] * lean))
+            }
+        }
         let open = 0
-        for (const id of Object.values(VISEME_MORPH)) {
-            const want = id === target && id !== "AA_VI_00" ? 0.82 : 0
-            const value = this.ease(id, want, dt, 28, 15)
+        for (const [shape, id] of Object.entries(VISEME_MORPH) as [Viseme, string][]) {
+            const value = this.ease(id, id === "AA_VI_00" ? 0 : (mouth.get(id) ?? 0), dt, 30, 16)
             this.set(id, value)
-            if (id === target && viseme && OPEN_VOWELS.has(viseme)) open = Math.max(open, value)
+            if (OPEN_VOWELS.has(shape)) open = Math.max(open, value)
         }
         this.energy += (open - this.energy) * (1 - Math.exp(-6 * dt))
+        // The jaw drops a little on open vowels and shuts for m, b and p.
+        const closed = viseme === "MBP"
+        const jaw = this.ease("jaw", closed ? 0 : open * 0.24, dt, 20, 12)
 
         // Mood, with the voice's own colour on top (a smile on warm lines, brows up on questions).
         const voiceMood = speaking ? voice?.mood(performance.now()) : undefined
@@ -137,6 +173,7 @@ export class FaceRig {
             this.moodWeights[id] = next
             this.set(id, next)
         }
+        this.set("AK_25", Math.min(1, (this.moodWeights.AK_25 ?? 0) + jaw))
 
         // Blinks every few seconds; sometimes twice; a little faster closing than opening.
         if (now > this.nextBlink && this.blinkStart < 0) this.blinkStart = now

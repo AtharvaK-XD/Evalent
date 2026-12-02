@@ -257,6 +257,9 @@ export class Sky {
     private aurora: ReturnType<typeof aurora>
     /** A chosen time of day holds the sun there; null lets the orbit run. */
     private pinned: number | null = null
+    /** How long the chosen time of day has held, so sunrise and sunset light can creep on. */
+    private pinnedFor = 0
+    private drifts = false
 
     constructor(private lights: Lights) {
         const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 40), this.skyMaterial)
@@ -366,6 +369,8 @@ export class Sky {
      */
     setLighting(kind: Lighting) {
         this.pinned = kind === "live" ? null : LIGHTING_PHASES[kind]
+        this.pinnedFor = 0
+        this.drifts = kind === "sunrise" || kind === "sunset"
     }
 
     update(dt: number, t: number, camera: THREE.Camera) {
@@ -373,7 +378,10 @@ export class Sky {
             this.phase = (this.phase + dt / this.period) % 1
         } else {
             // Ease the long way round as the sun would, never jumping.
-            let delta = (this.pinned - this.phase + 1) % 1
+            // At sunrise and sunset the light moves across the table over a long interview.
+            this.pinnedFor += dt
+            const drift = this.drifts ? Math.min(0.035, (this.pinnedFor / 2400) * 0.035) : 0
+            let delta = (this.pinned + drift - this.phase + 1) % 1
             if (delta > 0.5) delta -= 1
             this.phase = (this.phase + delta * (1 - Math.exp(-0.8 * dt)) + 1) % 1
         }

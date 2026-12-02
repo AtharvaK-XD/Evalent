@@ -23,7 +23,8 @@ import { buildWorld, chair, FLOOR, INTERVIEWER_Z, POD_X, TABLE_Z, type Built, ty
 import type { Mood } from "./face"
 import { Crowd, Person, type PersonSpec } from "./people"
 import { Post } from "./post"
-import { chooseTier, Governor, type Tier } from "./quality"
+import { outfitColor, savedOutfit } from "./outfits"
+import { chooseTier, Governor, type QualityChoice, type Tier } from "./quality"
 import { planShot, savedArrival, type Shot, type ShotKind } from "./shots"
 import { WallScreen } from "./extras"
 import { Sky, type Lighting } from "./sky"
@@ -35,6 +36,13 @@ const CROWD: PersonSpec[] = [
     { body: "Business_Male_03", gender: "m" },
     { body: "Business_Male_04", gender: "m" },
     { body: "Business_Male_07", gender: "m" },
+]
+/** More people on machines that can draw them, in other colours so nobody looks like a twin. */
+const MORE_CROWD: (PersonSpec & { outfit: string })[] = [
+    { body: "Business_Male_03", gender: "m", outfit: "#3d5a9e" },
+    { body: "Business_Female_02", gender: "f", outfit: "#7d3340" },
+    { body: "Business_Male_07", gender: "m", outfit: "#8a5f3f" },
+    { body: "Business_Female_03", gender: "f", outfit: "#3f6b52" },
 ]
 
 /** Where an interviewer sits, relative to their table's centre line. */
@@ -148,6 +156,14 @@ export class World {
     private farewellFrom = 0
     /** Mouth movement for whoever is speaking in the interview. */
     readonly face = new FaceDriver()
+    /** How fast this machine draws the floor, for the speed report. */
+    readonly stats = {
+        /** Milliseconds from opening the page to the first drawn frame, and to the people being seated. */
+        firstFrameMs: null as number | null,
+        readyMs: null as number | null,
+        fps: 0,
+        people: 0,
+    }
     readonly ready: Promise<void>
 
     constructor(private hostElement: HTMLElement) {
@@ -237,6 +253,7 @@ export class World {
         AVATARS.forEach((avatar, i) => {
             const spec: PersonSpec = { body: avatar.body, gender: avatar.voice === "female" ? "f" : "m" }
             const person = new Person(spec, i + 11, "interviewer", this.prepare)
+            person.setOutfit(outfitColor(savedOutfit(avatar.id)))
             person.position.set(POD_X[i], 0, SEAT_Z)
             person.setHeading(0)
             this.scene.add(person.root)
@@ -253,8 +270,15 @@ export class World {
         })
         // The floor is "ready" once the interviewers are seated; the crowd arrives a moment later.
         await Promise.all([...this.interviewers.values()].map((p) => p.ready.catch((e) => console.warn(e))))
-        const walkers = CROWD.map((spec, i) => new Person(spec, i + 1, "walker", this.prepare))
+        this.stats.readyMs = Math.round(performance.now())
+        const specs: (PersonSpec & { outfit?: string })[] = this.tier.name === "low" ? CROWD : [...CROWD, ...MORE_CROWD]
+        const walkers = specs.map((spec, i) => {
+            const person = new Person(spec, i + 1, "walker", this.prepare)
+            if (spec.outfit) person.setOutfit(spec.outfit)
+            return person
+        })
         walkers.forEach((person) => this.scene.add(person.root))
+        this.stats.people = walkers.length + this.interviewers.size
         this.crowd = new Crowd(walkers, this.obstacles, 7)
         // Reflections of the real room, now that it has people in it.
         void Promise.all(walkers.map((w) => w.ready.catch(() => {}))).then(() => this.captureEnvironment())
@@ -362,6 +386,19 @@ export class World {
         this.camera.position.set(0, 1.65, 8.6)
         this.camera.lookAt(0, 1.6, 0)
         this.controls.lock()
+    }
+
+    /** Recolour an interviewer's suit (null: their own). */
+    setOutfit(avatar: Avatar, color: string | null) {
+        this.interviewers.get(avatar.id)?.setOutfit(color)
+    }
+
+    /** Change how sharp the picture is; "sharpest" never lowers the resolution to keep up. */
+    setQuality(choice: QualityChoice) {
+        const next = chooseTier(this.renderer, choice)
+        Object.assign(this.tier, { locked: false }, next)
+        this.governor.scale = 1
+        this.resize()
     }
 
     /** Hold the light at a time of day, or let the station's orbit run. */
@@ -850,6 +887,7 @@ export class World {
         if (document.hidden) return
         const t = this.clock.elapsedTime
         this.governor.sample(raw)
+        if (raw > 0 && raw < 0.5) this.stats.fps += (1 / raw - this.stats.fps) * 0.05
         this.built.tick(t)
         this.sky.update(dt, t, this.camera)
         this.renderer.toneMappingExposure = 1.05 + (1 - this.sky.daylight) * 0.4
@@ -873,6 +911,7 @@ export class World {
             this.applyShift()
         }
         this.post.render(dt, t, this.sky.sunDirection, this.sky.daylight)
+        if (this.stats.firstFrameMs === null) this.stats.firstFrameMs = Math.round(performance.now())
         this.labels.render(this.scene, this.camera)
         if (++this.labelFrame % 4 === 0) this.declutter()
     }

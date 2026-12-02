@@ -17,8 +17,10 @@ from app.domain import (
     Message,
     Question,
     Report,
+    ScoreFlag,
     Sender,
     Status,
+    Story,
 )
 
 
@@ -71,6 +73,47 @@ def _interview(row: asyncpg.Record) -> Interview:
         state=InterviewState.from_dict(row["state"]),
         started_at=row["started_at"],
         ended_at=row["ended_at"],
+        created_at=row["created_at"],
+    )
+
+
+def _llm_call(row: asyncpg.Record) -> LLMCall:
+    return LLMCall(
+        purpose=row["purpose"],
+        model=row["model"],
+        status=row["status"],
+        latency_ms=row["latency_ms"],
+        interview_id=str(row["interview_id"]) if row["interview_id"] else None,
+        user_id=str(row["user_id"]) if row["user_id"] else None,
+        input_tokens=row["input_tokens"],
+        output_tokens=row["output_tokens"],
+        cache_read_input_tokens=row["cache_read_input_tokens"],
+        cache_creation_input_tokens=row["cache_creation_input_tokens"],
+        ttft_ms=row["ttft_ms"],
+        cost_usd=float(row["cost_usd"]) if row["cost_usd"] is not None else None,
+        created_at=row["created_at"],
+    )
+
+
+def _story(row: asyncpg.Record) -> Story:
+    return Story(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        title=row["title"],
+        text=row["text"],
+        tags=list(row["tags"] or []),
+        created_at=row["created_at"],
+    )
+
+
+def _flag(row: asyncpg.Record) -> ScoreFlag:
+    return ScoreFlag(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        interview_id=str(row["interview_id"]),
+        question_number=row["question_number"],
+        score=row["score"],
+        note=row["note"],
         created_at=row["created_at"],
     )
 
@@ -136,6 +179,8 @@ class PostgresRepository:
                 "select count(*) from gone",
                 user_id,
             )
+            await connection.execute("delete from public.stories where user_id = $1", user_id)
+            await connection.execute("delete from public.score_flags where user_id = $1", user_id)
             await connection.execute(
                 """
                 delete from public.questions q where q.owner_id = $1
@@ -253,24 +298,83 @@ class PostgresRepository:
         rows = await self.pool.fetch(
             "select * from public.llm_calls order by created_at desc limit $1", limit
         )
-        return [
-            LLMCall(
-                purpose=row["purpose"],
-                model=row["model"],
-                status=row["status"],
-                latency_ms=row["latency_ms"],
-                interview_id=str(row["interview_id"]) if row["interview_id"] else None,
-                user_id=str(row["user_id"]) if row["user_id"] else None,
-                input_tokens=row["input_tokens"],
-                output_tokens=row["output_tokens"],
-                cache_read_input_tokens=row["cache_read_input_tokens"],
-                cache_creation_input_tokens=row["cache_creation_input_tokens"],
-                ttft_ms=row["ttft_ms"],
-                cost_usd=float(row["cost_usd"]) if row["cost_usd"] is not None else None,
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
+        return [_llm_call(row) for row in rows]
+
+    async def list_llm_calls_for(
+        self, interview_id: str | None = None, user_id: str | None = None
+    ) -> list[LLMCall]:
+        rows = await self.pool.fetch(
+            """
+            select * from public.llm_calls
+            where ($1::uuid is null or interview_id = $1::uuid) and ($2::uuid is null or user_id = $2::uuid)
+            order by created_at desc limit 2000
+            """,
+            interview_id,
+            user_id,
+        )
+        return [_llm_call(row) for row in rows]
+
+    async def save_story(self, story: Story) -> None:
+        await self.pool.execute(
+            """
+            insert into public.stories (id, user_id, title, text, tags, created_at)
+            values ($1, $2, $3, $4, $5, $6)
+            on conflict (id) do update set title = excluded.title, text = excluded.text, tags = excluded.tags
+            """,
+            story.id,
+            story.user_id,
+            story.title,
+            story.text,
+            story.tags,
+            story.created_at,
+        )
+
+    async def list_stories(self, user_id: str) -> list[Story]:
+        rows = await self.pool.fetch(
+            "select * from public.stories where user_id = $1 order by created_at desc limit 200", user_id
+        )
+        return [_story(row) for row in rows]
+
+    async def delete_story(self, user_id: str, story_id: str) -> bool:
+        gone = await self.pool.fetchval(
+            "with gone as (delete from public.stories where id = $1 and user_id = $2 returning 1) "
+            "select count(*) from gone",
+            story_id,
+            user_id,
+        )
+        return bool(gone)
+
+    async def save_flag(self, flag: ScoreFlag) -> None:
+        await self.pool.execute(
+            """
+            insert into public.score_flags
+                (id, user_id, interview_id, question_number, score, note, created_at)
+            values ($1, $2, $3, $4, $5, $6, $7)
+            on conflict (interview_id, question_number) do update
+                set note = excluded.note, score = excluded.score, created_at = excluded.created_at
+            """,
+            flag.id,
+            flag.user_id,
+            flag.interview_id,
+            flag.question_number,
+            flag.score,
+            flag.note,
+            flag.created_at,
+        )
+
+    async def list_flags(
+        self, user_id: str | None = None, interview_id: str | None = None
+    ) -> list[ScoreFlag]:
+        rows = await self.pool.fetch(
+            """
+            select * from public.score_flags
+            where ($1::uuid is null or user_id = $1::uuid) and ($2::uuid is null or interview_id = $2::uuid)
+            order by created_at desc limit 500
+            """,
+            user_id,
+            interview_id,
+        )
+        return [_flag(row) for row in rows]
 
     async def save_report(self, report: Report) -> None:
         await self.pool.execute(

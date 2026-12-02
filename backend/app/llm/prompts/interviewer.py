@@ -9,7 +9,7 @@ from app.guardrails import scrub
 from app.personas import persona
 from app.questions import CURVEBALL, new_stage, stage_of
 
-PROMPT_VERSION = "interviewer-v4"
+PROMPT_VERSION = "interviewer-v5"
 JOIN_EVENT = "<session_event>The candidate has joined the interview room.</session_event>"
 
 _DATA_TAGS = re.compile(
@@ -28,6 +28,28 @@ STYLE_NOTES = {
     "rapid": (
         "Style for this interview: rapid-fire. Keep every turn to one short sentence and move quickly. "
         "Expect short answers and do not linger."
+    ),
+    "pressure": (
+        "Style for this interview: pressure. Sound slightly sceptical, keep turns short, and press hard "
+        "on anything vague or unproven. When a panel is present, the panelists openly disagree with "
+        "each other at least once and ask the candidate to settle it. Stay professional: never rude, "
+        "never personal."
+    ),
+}
+
+COMPANY_NOTES = {
+    "product": (
+        "The candidate is preparing for a product company. Lean towards depth, ownership of outcomes, "
+        "user impact and quality of reasoning, as product companies tend to."
+    ),
+    "service": (
+        "The candidate is preparing for an IT services company. Lean towards fundamentals, clear "
+        "communication with clients, working to a specification and willingness to learn new "
+        "technologies, as services companies tend to."
+    ),
+    "startup": (
+        "The candidate is preparing for a startup. Lean towards speed, owning things end to end, "
+        "comfort with ambiguity and doing more with less, as startups tend to."
     ),
 }
 
@@ -53,6 +75,34 @@ ROUND_NOTES = {
         "\nThis is a drill on the candidate's 'tell me about yourself' answer. They will give it several "
         "times. Unlike a normal interview, after each try give one or two sentences of specific, kind "
         "coaching (what worked, the one thing to change) before asking for the next try.\n"
+    ),
+    InterviewType.CASE: (
+        "\nThis is a case round. Each question is a business problem with no single right answer. Let "
+        "the candidate lead: answer clarifying questions with plausible, consistent facts you make up "
+        "on the spot (and remember them), and ask how they would check their ideas. Never solve it for "
+        "them.\n"
+    ),
+    InterviewType.TAKEHOME: (
+        "\nThis is the review of a take-home assignment the candidate submitted (shown below). Ask "
+        "every question through specific parts of their submission, as a reviewer who has read it.\n"
+    ),
+    InterviewType.REVERSE: (
+        "\nThis is a reverse interview: the candidate asks the questions and you answer them as the "
+        "hiring manager for this role. Answer each question in two or three sentences with realistic, "
+        "consistent detail you make up about the team and company (stay vague on salary). Then invite "
+        "their next question as the move says. Do not ask them interview questions of your own.\n"
+    ),
+    InterviewType.NEGOTIATION: (
+        "\nThis is a salary negotiation drill. You are the company's recruiter making an offer for "
+        "this role. Pick a realistic figure for the level and location the resume or job suggests and "
+        "keep every number consistent. Push back in a friendly, firm way; concede only when they give "
+        "a good reason. It is practice, so never state real market rates as fact.\n"
+    ),
+    InterviewType.GROUP: (
+        "\nThis is a group discussion, as in campus hiring. The panel are fellow participants, not "
+        "interviewers: each takes a side on the topic and argues it in a sentence or two, reacting to "
+        "the candidate's last point. Disagree with each other sometimes. The lead introduces each new "
+        "topic. Give the candidate room to speak every turn.\n"
     ),
     InterviewType.LOOP: (
         "\nThis is a full hiring loop in one sitting: a screening chat, then technical, system design and "
@@ -111,7 +161,13 @@ def system_prompt(interview: Interview, questions: list[Question]) -> str:
     if interview.job_description:
         profile += f"\n<job_description>\n{scrub(clean(interview.job_description))}\n</job_description>"
     project = interview.options.get("project")
-    if project:
+    if project and interview.type is InterviewType.TAKEHOME:
+        profile += (
+            f"\n<project>\n{scrub(clean(project))[:10000]}\n</project>\n"
+            "That is the take-home assignment the candidate submitted. Ask about its real parts, choices "
+            "and code, and follow their answers into its details."
+        )
+    elif project:
         profile += (
             f"\n<project>\n{scrub(clean(project))[:10000]}\n</project>\n"
             "This interview is a deep dive into that project, which the candidate built or worked on. Ask "
@@ -147,6 +203,9 @@ def system_prompt(interview: Interview, questions: list[Question]) -> str:
     style = STYLE_NOTES.get(interview.options.get("style", ""), "")
     if style:
         coding += f"\n{style}\n"
+    company = COMPANY_NOTES.get(interview.options.get("company", ""), "")
+    if company:
+        coding += f"\n{company}\n"
     blocks = []
     for number, question in enumerate(questions, start=1):
         points = "\n".join(f"   - {point}" for point in question.rubric_points)
@@ -217,6 +276,9 @@ def directive(
         )
     if move.kind is MoveKind.WARMUP:
         panel = " Introduce the other panel members by name." if speaker else ""
+        opening = _OPENINGS.get(interview_type) if interview_type else None
+        if opening:
+            return f"{who}Next move: open the session. Greet the candidate,{panel} {opening}"
         if interview_type is InterviewType.INTRO:
             return (
                 f"{who}Next move: open the session. Greet the candidate, say you will practise their 'tell "
@@ -237,6 +299,23 @@ def directive(
             extra = f" This starts the {stage} round: say so in a few words first."
         if question is not None and question.qtype == CURVEBALL:
             extra += " This is the curveball: ask it plainly and lightly."
+        step = _one_line(question.text) if question is not None else ""
+        if interview_type is InterviewType.REVERSE:
+            return (
+                f"{who}Next move: answer the candidate's last question in two or three sentences as the "
+                f"hiring manager, then do this, in your own words: {step}"
+            )
+        if interview_type is InterviewType.NEGOTIATION:
+            return (
+                f"{who}Next move: respond briefly to what the candidate just said, then, as the recruiter, "
+                f"do this: {step}"
+            )
+        if interview_type is InterviewType.GROUP:
+            return (
+                f"{who}Next move: thank the group briefly and introduce discussion topic {number} of "
+                f"{len(questions)} as question {number} puts it. Give your own view in one sentence, then "
+                "ask the candidate where they stand."
+            )
         if interview_type is InterviewType.INTRO and move.question_index > 0:
             return (
                 f"{who}Next move: give one or two sentences of specific coaching on their last try, then ask "
@@ -245,6 +324,12 @@ def directive(
         return (
             f"{who}Next move: ask question {number} of {len(questions)}. "
             f"Acknowledge the previous answer in a few words first, then ask the question.{extra}"
+        )
+    if move.kind is MoveKind.FOLLOW_UP and interview_type is InterviewType.GROUP:
+        return (
+            f"{who}Next move: as a fellow participant, react to the candidate's last point: agree or "
+            "disagree with a reason in one or two sentences, add a new angle, and hand the floor back to "
+            "them."
         )
     if move.kind is MoveKind.FOLLOW_UP:
         number = move.question_index + 1
@@ -262,10 +347,74 @@ def directive(
             "stay open to being persuaded."
         )
     reason = "Time is up." if move.reason == "time_up" else "All questions are done."
+    if interview_type is InterviewType.REVERSE:
+        reason += " Answer their last question first, in two sentences."
     return (
         f"{who}Next move: the interview is over. {reason} Thank the candidate, say the interview has ended, "
         "and do not ask anything else."
     )
+
+
+_OPENINGS = {
+    InterviewType.REVERSE: (
+        "say you are the hiring manager for the role, and that today the tables are turned: they ask "
+        "the questions and you answer. Ask for their first question."
+    ),
+    InterviewType.NEGOTIATION: (
+        "say you are the recruiter and are pleased to talk about an offer for the role, and ask one "
+        "short question about how the process has felt so far."
+    ),
+    InterviewType.GROUP: (
+        "explain that this is a group discussion: the people at the table will discuss a few topics "
+        "together and the candidate should join in as an equal. Ask them to introduce themselves in a "
+        "sentence."
+    ),
+    InterviewType.CASE: (
+        "say this is a case interview about solving business problems out loud, and ask them to "
+        "introduce themselves briefly."
+    ),
+    InterviewType.TAKEHOME: (
+        "say you have read their take-home submission and will ask about it, and ask them to "
+        "introduce themselves briefly."
+    ),
+}
+
+_SCRIPTED_OPENINGS = {
+    InterviewType.REVERSE: (
+        "Hi, I'm {name}. I'm the hiring manager for this {role} role, and today the tables are turned: "
+        "you ask the questions, and I'll answer them. What would you like to know first?"
+    ),
+    InterviewType.NEGOTIATION: (
+        "Hi, I'm {name}, and I handle offers for the {role} role. I'm glad we're talking. Before we get "
+        "into numbers, how has the process felt so far?"
+    ),
+    InterviewType.GROUP: (
+        "Hi everyone, I'm {name}. Today is a group discussion: we'll talk through a few topics together, "
+        "and you should join in as an equal. Could you introduce yourself in a sentence?"
+    ),
+}
+
+_REVERSE_ANSWERS = (
+    "Good question. The team is eight people, and most of the work right now is making our main "
+    "product faster and more reliable.",
+    "Success in the first six months means owning one area end to end and shipping changes in it "
+    "without much hand-holding.",
+    "We plan in two-week cycles, and engineers talk directly to the people who use what we build.",
+    "The hardest part right now is that we are growing faster than our processes.",
+)
+
+_NEGOTIATION_LINES = (
+    "We'd like to offer you the role at twelve lakh a year, plus the standard benefits. How does that sound?",
+    "I hear you. The band for this role is quite fixed, though. Could you work with that number?",
+    "Here's what I can do: a joining bonus, and a salary review after six months.",
+    "I do need an answer by the end of today, as we have other candidates waiting. Where are you?",
+)
+
+_GROUP_REPLIES = (
+    "I see it a little differently. The cost of doing that is easy to underestimate.",
+    "I agree with part of that, but I think the bigger issue is who it affects most.",
+    "That's fair, though it depends a lot on the people involved.",
+)
 
 
 def scripted_reply(
@@ -279,6 +428,12 @@ def scripted_reply(
 ) -> str:
     """What the fake model says for a turn, in the interviewer's own words."""
     text = _scripted(move, questions, interview, speaker)
+    if move.kind is MoveKind.ASK and interview.type in (
+        InterviewType.REVERSE,
+        InterviewType.NEGOTIATION,
+        InterviewType.GROUP,
+    ):
+        return text
     if move.kind is MoveKind.ASK:
         question = questions[move.question_index]
         stage = new_stage(questions, move.question_index) if interview.type is InterviewType.LOOP else None
@@ -300,6 +455,18 @@ def scripted_reply(
 def _scripted(move: Move, questions: list[Question], interview: Interview, speaker: str | None) -> str:
     who = persona(speaker or interview.interviewer)
     role = _one_line(interview.role)
+    if move.kind is MoveKind.WARMUP and interview.type in _SCRIPTED_OPENINGS:
+        return _SCRIPTED_OPENINGS[interview.type].format(name=who.name, role=role)
+    if move.kind is MoveKind.ASK and interview.type is InterviewType.REVERSE:
+        answer = _REVERSE_ANSWERS[move.question_index % len(_REVERSE_ANSWERS)]
+        return f"{answer} What else would you like to ask?"
+    if move.kind is MoveKind.ASK and interview.type is InterviewType.NEGOTIATION:
+        return _NEGOTIATION_LINES[move.question_index % len(_NEGOTIATION_LINES)]
+    if move.kind is MoveKind.ASK and interview.type is InterviewType.GROUP:
+        topic = questions[move.question_index].text
+        return f"Thanks, everyone. Next topic: {topic} I lean towards yes. Where do you stand?"
+    if move.kind is MoveKind.FOLLOW_UP and interview.type is InterviewType.GROUP:
+        return f"{_GROUP_REPLIES[move.question_index % len(_GROUP_REPLIES)]} What do you make of that?"
     if move.kind is MoveKind.WARMUP:
         if interview.type is InterviewType.INTRO:
             return (

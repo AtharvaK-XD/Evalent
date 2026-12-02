@@ -23,6 +23,16 @@ QUESTION_COUNTS = {15: 5, 30: 7, 45: 10}
 PERSONAL_COUNTS = {15: 2, 30: 2, 45: 3}
 # The intro drill: three tries at the same story, each a little tighter.
 INTRO_COUNTS = {15: 3, 30: 3, 45: 3}
+# Rounds that run through fixed steps in order: the slug prefix of their steps, and how many.
+DRILLS: dict[InterviewType, tuple[str, dict[int, int]]] = {
+    InterviewType.INTRO: ("intro-drill", INTRO_COUNTS),
+    # The candidate asks; each step is the interviewer inviting the next question.
+    InterviewType.REVERSE: ("reverse-", {15: 3, 30: 4, 45: 5}),
+    # Rounds with a recruiter: the offer, push-back, other terms, a deadline.
+    InterviewType.NEGOTIATION: ("negotiation-", {15: 3, 30: 4, 45: 4}),
+}
+# A group discussion takes a few topics, each argued for several minutes.
+GROUP_COUNTS = {15: 2, 30: 3, 45: 4}
 # A hiring loop: the stages in order, and how many questions each gets. The greeting already asks
 # the candidate to introduce themselves, so screening goes on with personal questions.
 LOOP_PLAN: dict[int, list[tuple[str, int]]] = {
@@ -111,12 +121,13 @@ def select_questions(
         enough = select_questions(fresh, role, interview_type, duration, random.Random(0))
         if len(enough) == _expected_count(interview_type, duration):
             bank = fresh
-    if interview_type is InterviewType.INTRO:
-        intro = sorted(
-            (q for q in bank if q.qtype == INTRO and q.slug.startswith("intro-drill")), key=lambda q: q.slug
-        )
-        return intro[: INTRO_COUNTS[duration]]
+    if interview_type in DRILLS:
+        prefix, counts = DRILLS[interview_type]
+        steps = sorted((q for q in bank if q.slug.startswith(prefix)), key=lambda q: q.slug)
+        return steps[: counts[duration]]
     pools = _Pools(bank, role, rng, ranker)
+    if interview_type is InterviewType.GROUP:
+        return pools.take("group", GROUP_COUNTS[duration], ranked=False)
     if interview_type is InterviewType.LOOP:
         chosen = [q for qtype, count in LOOP_PLAN[duration] for q in pools.take(qtype, count)]
     else:
@@ -134,8 +145,10 @@ def select_questions(
 
 
 def _expected_count(interview_type: InterviewType, duration: int) -> int:
-    if interview_type is InterviewType.INTRO:
-        return INTRO_COUNTS[duration]
+    if interview_type in DRILLS:
+        return DRILLS[interview_type][1][duration]
+    if interview_type is InterviewType.GROUP:
+        return GROUP_COUNTS[duration]
     return QUESTION_COUNTS[duration]
 
 

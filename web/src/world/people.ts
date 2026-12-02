@@ -10,7 +10,7 @@ import type { FaceDriver } from "../call/faceDriver"
 import { instantiate, loadBody, loadClip, type BodyInstance, type Gender } from "./assets"
 import { BAR_SPOTS, SOFA_SEATS, WALK, WAYPOINTS, type Obstacle } from "./build"
 import { FaceRig, type Mood } from "./face"
-import { attachSway } from "./materials"
+import { attachSway, outfitMaterial } from "./materials"
 import { cup, folder, phone } from "./props"
 
 export interface PersonSpec {
@@ -154,6 +154,11 @@ export class Person {
     /** The scene time of the last update. */
     private now = 0
     private shadow: THREE.Mesh
+    /** Clothing meshes, their own materials, and recoloured copies (see setOutfit). */
+    private clothes: THREE.SkinnedMesh[] = []
+    private ownMaterials = new Map<THREE.Mesh, THREE.Material>()
+    private recoloured = new Map<THREE.Mesh, THREE.MeshPhysicalMaterial>()
+    private outfit: THREE.ColorRepresentation | null = null
     /** Where the person looks (world space); null to look ahead. */
     lookAt: THREE.Vector3 | null = null
     /** Drives the lips while this person speaks. */
@@ -195,6 +200,8 @@ export class Person {
         const body = instance.root
         body.scale.setScalar(0.01) // centimetres to metres
         this.instance = instance
+        this.clothes = instance.meshes.filter((_, i) => template.header.meshes[i].part === "body")
+        if (this.outfit !== null) this.applyOutfit()
         this.setupAims(body)
         this.mixer = new THREE.AnimationMixer(body)
         await this.ensure(this.baseName)
@@ -277,6 +284,30 @@ export class Person {
 
     get position() {
         return this.root.position
+    }
+
+    /** Recolour the suit (null puts their own clothes back). Works before the person has loaded. */
+    setOutfit(color: THREE.ColorRepresentation | null) {
+        this.outfit = color
+        this.applyOutfit()
+    }
+
+    private applyOutfit() {
+        for (const mesh of this.clothes) {
+            if (!this.ownMaterials.has(mesh)) this.ownMaterials.set(mesh, mesh.material as THREE.Material)
+            const own = this.ownMaterials.get(mesh) as THREE.MeshPhysicalMaterial
+            if (this.outfit === null) {
+                mesh.material = own
+                continue
+            }
+            let material = this.recoloured.get(mesh)
+            if (!material) {
+                material = outfitMaterial(own)
+                this.recoloured.set(mesh, material)
+            }
+            ;(material.userData.tint as { value: THREE.Color }).value.set(this.outfit)
+            mesh.material = material
+        }
     }
 
     get loaded() {

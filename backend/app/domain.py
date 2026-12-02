@@ -39,6 +39,16 @@ class InterviewType(StrEnum):
     INTRO = "intro"
     # A whole hiring loop: screening, technical, system design and HR, back to back.
     LOOP = "loop"
+    # A business problem reasoned through out loud ("sales dropped 20%, what do you check?").
+    CASE = "case"
+    # Questions about a take-home assignment the candidate submitted.
+    TAKEHOME = "takehome"
+    # The candidate asks the questions; the interviewer answers as the hiring manager.
+    REVERSE = "reverse"
+    # Rounds of salary negotiation with a recruiter who pushes back.
+    NEGOTIATION = "negotiation"
+    # A group discussion: the interviewers argue a topic and the candidate joins in.
+    GROUP = "group"
 
 
 # The editor opens for these kinds of question.
@@ -50,6 +60,16 @@ class Style(StrEnum):
     FRIENDLY = "friendly"
     STRICT = "strict"
     RAPID = "rapid"
+    # Sharper follow-ups, more push-back, sooner cut-ins, and panelists who disagree.
+    PRESSURE = "pressure"
+
+
+# How the company the candidate is preparing for tends to interview.
+class CompanyStyle(StrEnum):
+    ANY = "any"
+    PRODUCT = "product"
+    SERVICE = "service"
+    STARTUP = "startup"
 
 
 class Status(StrEnum):
@@ -137,7 +157,8 @@ class Interview:
     resume: str | None = None
     # Other interviewers joining as a panel (the lead is `interviewer`).
     panel: list[str] = field(default_factory=list)
-    # Smaller choices: "style" (Style), "project" (text of a project for a deep dive).
+    # Smaller choices: "style" (Style), "company" (CompanyStyle), "project" (text of a project for a
+    # deep dive, or of a take-home submission).
     options: dict = field(default_factory=dict)
     status: Status = Status.CREATED
     started_at: datetime | None = None
@@ -199,3 +220,29 @@ class Report:
     improvements: list[str]
     study_topics: list[str]
     created_at: datetime = field(default_factory=utcnow)
+
+
+@dataclass
+class Story:
+    """One of the candidate's prepared stories (a conflict, a failure, leading something)."""
+
+    user_id: str
+    title: str
+    text: str
+    # Themes found in it: conflict, failure, leadership, teamwork...
+    tags: list[str] = field(default_factory=list)
+    created_at: datetime = field(default_factory=utcnow)
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class ScoreFlag:
+    """The candidate thinks the score for one question was unfair."""
+
+    user_id: str
+    interview_id: str
+    question_number: int
+    score: int
+    note: str = ""
+    created_at: datetime = field(default_factory=utcnow)
+    id: str = field(default_factory=new_id)

@@ -42,8 +42,11 @@ sofas.
   interviewer).
 - **Setup and waiting room:** the camera crosses the floor to frame whoever you pick. Setup also
   picks how you arrive (`web/src/world/shots.ts`): a drone from space in over the floor's open
-  edge, an orbit round the table, a crane down from above, or a walk in on foot. Drone shots bank
-  into turns and change lens as they arrive; the walk bobs with each step.
+  edge, an orbit round the table, a crane down from above, a walk in on foot, or a wait on the
+  lounge sofa until the interviewer calls you over. Drone shots bank into turns and change lens as
+  they arrive; walking bobs with each step. In the waiting room you can choose the interviewer's
+  suit colour (a shader recolours only the fabric, so hands, shirt and tie keep theirs), the time
+  of day, and a smooth or sharpest picture.
 - **At the table:** the interview happens in the chair across from them. Everyone at your table
   keeps facing you the whole time (with small eye movements), blinks naturally, nods while you talk,
   looks thoughtful while preparing a reply, and gestures as they speak. Their face
@@ -69,6 +72,12 @@ sofas.
   ready about two seconds after the page opens (it was over five).
 - **Quality:** `world/quality.ts` picks high, medium or low from the graphics chip, then watches
   the frame time and lowers the resolution (and then the costliest effects) if frames run slow.
+  "Sharpest" in the waiting room never lowers the resolution. Phones draw less but at their own
+  sharpness. The picture is never blurred on purpose: no depth of field or motion blur. The admin
+  page shows how fast this browser drew the first picture and the people, and frames a second.
+- **People:** ten people walk the floor on machines that can draw them (six on slower ones), the
+  extra four in other colours. Lip-sync blends each mouth shape into the next, gives each shape its
+  own strength and moves the jaw.
 - Assets: `web/public/people` and `web/public/space` (about 27 MB; the browser loads what it
   needs). Source FBX files are in `assets-src/people` (not served). `tools/convert-textures.py`
   converts Rocketbox textures; `tools/inspect-fbx.mjs` lists what an FBX holds.
@@ -112,21 +121,35 @@ sofas.
 
 - **Rounds:** technical, behavioural, mixed, system design, coding, debugging (broken code in the
   editor), SQL (queries run on a sample database), a project deep dive (paste notes or a public
-  GitHub link), HR and salary, a "tell me about yourself" drill with coaching between tries, and
-  a full hiring loop (screening, technical, system design, HR) that ends in a hire or no-hire.
-- **Interviewer styles:** standard, friendly, strict or rapid-fire. Interviewers push back once
-  on a strong answer, ask one curveball in longer interviews, cut in politely when an answer runs
-  far too long, and hand over to each other by name on a panel.
+  GitHub link), HR and salary, a "tell me about yourself" drill with coaching between tries, a
+  full hiring loop (screening, technical, system design, HR) that ends in a hire or no-hire, a case
+  study (a business problem reasoned out loud), a take-home review (paste what you submitted), a
+  reverse interview (you ask, the hiring manager answers, and the feedback judges your
+  questions), a salary negotiation drill against a recruiter who pushes back, and a group
+  discussion where two more interviewers argue the topic with you.
+- **Interviewer styles:** standard, friendly, strict, rapid-fire or pressure (sceptical, cuts in
+  sooner, pushes back twice, panelists who disagree). "Preparing for" leans the interview toward a
+  product company, an IT services company or a startup. Interviewers push back once on a strong
+  answer, ask one curveball in longer interviews, cut in politely when an answer runs far too
+  long, and hand over to each other by name on a panel.
 - **While answering:** two hints per question and thinking time, both noted in the feedback; an
   accent setting for speech recognition; JavaScript runs in a locked-down worker and SQL on a
   fresh in-memory copy of the sample data. Python is talked through, not run.
 - **Practice page:** readiness for a role from your recent scores, a question a day with a
-  streak, a practice plan from your weakest topics, the question library, and every answer you
-  have given to one question side by side.
+  streak, questions to answer again (a weak answer comes back after 1, then 3, then 7 days until
+  you answer it well), a weekly summary with filler words day by day and one thing to work on, a
+  diary of your last ten interviews, your bank of prepared stories (tagged by theme and matched to
+  the questions each answers best, by embeddings), a practice plan from your weakest topics, the
+  question library, and every answer you have given to one question side by side.
 - **Your own questions:** write up to ten and the interviewer asks those instead.
-- **Report:** moments worth hearing again, your resume against the job, save as PDF.
-- **Your data:** one button on My interviews deletes every interview, answer and report, and the
-  recordings in your browser. Email addresses and phone numbers are removed from resumes and
+- **Report:** moments worth hearing again, a chart of each answer's length and pace, your weakest
+  answer beside a stronger version, your resume against the job with lines you could add (if they
+  are true), what the interview cost in model calls, a button to mark a score as unfair, save as
+  PDF or download a one-page summary, and a replay: back in the chair, the interviewer says their
+  lines again and your answers play from the recordings kept in your browser.
+- **Your data:** My interviews downloads a copy of everything (interviews, transcripts, reports,
+  stories) and reminds you when your last copy is a day old. One button deletes every interview,
+  answer, report and story, and the recordings in your browser. Email addresses and phone numbers are removed from resumes and
   answers before they reach Claude, and from the server's logs. Each person can start 20
   interviews a day (`DAILY_INTERVIEW_LIMIT`).
 
@@ -142,7 +165,10 @@ without it, from a local hashed bag-of-words model that needs no network.
 `backend/data/eval/answers.jsonl` holds 30 sample answers of deliberately varied quality. Score
 each one yourself on the admin page, then run the test: Claude scores the same answers through
 the same prompt it uses for real interviews, and the page shows the average gap, how often the
-two land within one point, and Pearson and Spearman correlation. From the command line:
+two land within one point, and Pearson and Spearman correlation. Scores people mark as unfair
+appear on the admin page; any of them can join the test, unscored, for you to score. Those are
+real answers, so they go to `backend/data/eval/flagged.jsonl`, which git ignores. From the
+command line:
 
 ```powershell
 uv run --project backend python backend/scripts/run_eval.py
@@ -164,9 +190,12 @@ uv run --project backend python backend/scripts/run_eval.py
 - **Five interviewers.** Daniel, Marcus, Amara, Sofia and Arjun (`web/src/call/avatars.ts`), each
   a different person on the floor with a male or female voice. Chosen on setup or in the waiting
   room, and remembered in the browser.
-- **Answers are spoken only.** There is no text box. When you stop talking for about three seconds
-  (`SILENCE_MS` in `web/src/pages/Interview.tsx`) the answer is sent and the interviewer replies.
-  Muting the mic pauses that timer. Needs Chrome or Edge for speech recognition.
+- **Answers are spoken.** When you stop talking for about three seconds (`SILENCE_MS` in
+  `web/src/pages/Interview.tsx`) the answer is sent and the interviewer replies. Muting the mic
+  pauses that timer. Speech recognition needs Chrome or Edge; without it, or if it fails during
+  the call, a box appears so you can type the answer instead (typed answers have no pace or filler
+  words to measure). Keys: M mutes, T types, H asks for a hint, K takes time to think, C toggles
+  captions, R the transcript. At the end you can save a picture from the table.
 - **Full screen.** Joining puts the call in full screen. Leaving it shows a warning and the last
   question again; you get three warnings, and leaving a fourth time ends the interview.
 - **Questions.** Most come from the bank for your role, level and type. Each interview also has
@@ -238,6 +267,14 @@ tests run the real migration against a throwaway in-process Postgres; enable the
 
 ```powershell
 npm install --prefix tools/pgtest
+```
+
+With the demo running, `tools/browser-check.mjs` opens every page in the Chrome or Edge already on
+the computer (nothing is downloaded) at desktop and phone sizes, runs a whole interview, and lists
+anything cut off, overlapping, wider than the screen, or logging an error:
+
+```powershell
+node tools/browser-check.mjs
 ```
 
 ## Layout

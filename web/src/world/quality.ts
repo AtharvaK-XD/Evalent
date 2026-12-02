@@ -7,6 +7,8 @@
 import type * as THREE from "three"
 
 export type TierName = "low" | "medium" | "high"
+/** What the person chose: let it adapt, a fixed tier, or the sharpest picture at all times. */
+export type QualityChoice = TierName | "auto" | "sharpest"
 
 export interface Tier {
     name: TierName
@@ -16,6 +18,8 @@ export interface Tier {
     ao: boolean
     bloom: boolean
     shadowSize: number
+    /** Never lower the resolution to keep up (the "sharpest" choice). */
+    locked?: boolean
 }
 
 const TIERS: Record<TierName, Tier> = {
@@ -26,24 +30,26 @@ const TIERS: Record<TierName, Tier> = {
 
 const KEY = "evalent-quality"
 
-export function savedQuality(): TierName | "auto" {
+export function savedQuality(): QualityChoice {
     const value = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY)
-    return value === "low" || value === "medium" || value === "high" ? value : "auto"
+    return value === "low" || value === "medium" || value === "high" || value === "sharpest" ? value : "auto"
 }
 
-export function saveQuality(value: TierName | "auto") {
+export function saveQuality(value: QualityChoice) {
     if (value === "auto") localStorage.removeItem(KEY)
     else localStorage.setItem(KEY, value)
 }
 
-export function chooseTier(renderer: THREE.WebGLRenderer): Tier {
-    const saved = savedQuality()
+export function chooseTier(renderer: THREE.WebGLRenderer, saved: QualityChoice = savedQuality()): Tier {
+    if (saved === "sharpest") return { ...TIERS.high, maxPixelRatio: 3, locked: true }
     if (saved !== "auto") return { ...TIERS[saved] }
     const gl = renderer.getContext()
     const info = gl.getExtension("WEBGL_debug_renderer_info")
     const chip = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ""
     const mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
-    if (mobile || /SwiftShader|llvmpipe|Software|Basic Render/i.test(chip)) return { ...TIERS.low }
+    // Phones draw less, but at their own sharpness rather than a blurry 1x.
+    if (mobile) return { ...TIERS.low, maxPixelRatio: 2 }
+    if (/SwiftShader|llvmpipe|Software|Basic Render/i.test(chip)) return { ...TIERS.low }
     if (/Intel|Iris|UHD|Mali|Adreno|PowerVR|Radeon\(TM\) Graphics|Vega \d Graphics/i.test(chip)) return { ...TIERS.medium }
     return { ...TIERS.high }
 }
@@ -63,7 +69,7 @@ export class Governor {
 
     /** Call once per frame with the real time since the last one. */
     sample(dt: number) {
-        if (document.visibilityState !== "visible" || dt <= 0 || dt > 0.12) return
+        if (this.tier.locked || document.visibilityState !== "visible" || dt <= 0 || dt > 0.12) return
         this.settled += dt
         if (this.settled < 2) return // ignore the first moments (shaders compiling, images uploading)
         this.average += (dt - this.average) * 0.05

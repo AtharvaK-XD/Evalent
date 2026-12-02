@@ -43,6 +43,11 @@ export class FaceDriver {
             if (this.segments.length && elapsed > totalLength(this.segments)) this.segments = []
             return null
         }
-        return { segment, progress: (elapsed - segment.start) / Math.max(1, segment.end - segment.start) }
+        return {
+            segment,
+            progress: (elapsed - segment.start) / Math.max(1, segment.end - segment.start),
+            // The sound that follows, so the mouth can start moving toward it (coarticulation).
+            next: segmentAt(this.segments, segment.end + 1),
+        }
     }
 }

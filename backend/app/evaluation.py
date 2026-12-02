@@ -20,20 +20,53 @@ from app.llm.prompts import report as report_prompts
 
 EVAL_DIR = BACKEND_ROOT / "data" / "eval"
 ANSWERS = EVAL_DIR / "answers.jsonl"
+# Real answers people marked as unfairly scored and chose to add. Kept out of git: they are
+# someone's own words.
+FLAGGED = EVAL_DIR / "flagged.jsonl"
 RESULTS = EVAL_DIR / "results.json"
 
 
 def load(path: Path = ANSWERS) -> list[dict]:
+    if not path.exists():
+        return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def load_all() -> list[dict]:
+    """The sample answers and any flagged real ones."""
+    return load(ANSWERS) + load(FLAGGED)
+
+
+def save_all_labels(labels: dict[str, int | None]) -> list[dict]:
+    for path in (ANSWERS, FLAGGED):
+        if path.exists():
+            save_labels(labels, path)
+    return load_all()
+
+
+def add_flagged(item: dict, path: Path | None = None) -> bool:
+    """Add one flagged answer to the test, unlabelled. False if it is already there."""
+    path = path or FLAGGED
+    if any(existing["id"] == item["id"] for existing in load(path)):
+        return False
+    with path.open("a", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps({**item, "human_score": None}, ensure_ascii=False) + "\n")
+    return True
+
+
 def save_labels(labels: dict[str, int | None], path: Path = ANSWERS) -> list[dict]:
+    """Set your scores for the answers in one file. The file is left alone if none of them change."""
     items = load(path)
+    changed = False
     for item in items:
         if item["id"] in labels:
             score = labels[item["id"]]
-            item["human_score"] = None if score is None else max(0, min(10, int(score)))
-    path.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items), encoding="utf-8")
+            score = None if score is None else max(0, min(10, int(score)))
+            changed = changed or item.get("human_score") != score
+            item["human_score"] = score
+    if changed:
+        text = "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items)
+        path.write_text(text, encoding="utf-8", newline="\n")
     return items
 
 
@@ -96,11 +129,14 @@ async def score_answer(llm: LLM, question: Question, answer: str) -> int:
     return max(0, min(10, scores[0])) if scores else 0
 
 
-async def run(llm: LLM, bank: list[Question], model_name: str, path: Path = ANSWERS) -> dict:
-    """Score every labelled answer, compare with the labels, and keep the result."""
+async def run(llm: LLM, bank: list[Question], model_name: str, path: Path | None = None) -> dict:
+    """Score every labelled answer, compare with the labels, and keep the result.
+
+    With no path, the sample answers and the flagged ones are used.
+    """
     by_slug = {q.slug: q for q in bank}
     rows = []
-    for item in load(path):
+    for item in load(path) if path else load_all():
         if item.get("human_score") is None or item["question_slug"] not in by_slug:
             continue
         try:
@@ -114,7 +150,7 @@ async def run(llm: LLM, bank: list[Question], model_name: str, path: Path = ANSW
         "metrics": metrics([r["human"] for r in rows], [r["model"] for r in rows]),
         "rows": rows,
     }
-    path.with_name(RESULTS.name).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    (path or ANSWERS).with_name(RESULTS.name).write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
 
 

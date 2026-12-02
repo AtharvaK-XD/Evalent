@@ -3,13 +3,15 @@ import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from app.auth import CurrentUser, get_current_user
+from app.domain import CompanyStyle, ScoreFlag
 from app.schemas import (
     AnswerIn,
     CreateInterviewIn,
+    FlagIn,
     HintOut,
     InterviewDetailOut,
     InterviewerIn,
@@ -97,7 +99,11 @@ async def create_interview(
         body.interviewer,
         (body.resume or "").strip() or None,
         list(body.panel),
-        options={"style": body.style.value, "project": (body.project or "").strip() or None},
+        options={
+            "style": body.style.value,
+            "company": None if body.company is CompanyStyle.ANY else body.company.value,
+            "project": (body.project or "").strip() or None,
+        },
         custom_questions=list(body.custom_questions),
         question_slugs=list(body.question_slugs),
     )
@@ -200,7 +206,32 @@ async def get_report(
     if interview.resume and interview.job_description:
         gaps = await request.app.state.practice.gaps(interview.resume, interview.job_description)
     delivery = await service.delivery(str(interview_id), user.id)
-    return ReportOut.of(report, delivery, interview, gaps)
+    cost = await service.cost(str(interview_id), user.id)
+    flags = await service.repo.list_flags(interview_id=str(interview_id))
+    return ReportOut.of(report, delivery, interview, gaps, cost, sorted({f.question_number for f in flags}))
+
+
+@router.post("/{interview_id}/flags", status_code=201)
+async def flag_score(
+    interview_id: UUID,
+    body: FlagIn,
+    user: CurrentUser = Depends(get_current_user),
+    service: InterviewService = Depends(get_service),
+) -> dict:
+    """Mark one question's score as unfair. The answer can then join the scoring accuracy test."""
+    report = await service.report(str(interview_id), user.id)
+    entry = next((q for q in report.questions if q["number"] == body.question_number), None)
+    if entry is None:
+        raise HTTPException(404, "That question is not in this interview's feedback")
+    flag = ScoreFlag(
+        user_id=user.id,
+        interview_id=str(interview_id),
+        question_number=body.question_number,
+        score=int(entry["score"]),
+        note=" ".join(body.note.split()),
+    )
+    await service.repo.save_flag(flag)
+    return {"question_number": flag.question_number}
 
 
 @router.post("/{interview_id}/retry-weak", status_code=201)

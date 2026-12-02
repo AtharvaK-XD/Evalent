@@ -1,8 +1,11 @@
-// /admin: what the model calls cost, how fast they answer and how often they fail. Open in the
-// local demo; otherwise only for the emails in ADMIN_EMAILS.
+// /admin: what the model calls cost, how fast they answer and how often they fail, how fast this
+// browser draws the floor, the scoring accuracy test, and scores people marked as unfair. Open in
+// the local demo; otherwise only for the emails in ADMIN_EMAILS.
 
 import * as React from "react"
 import {
+    addFlagToEval,
+    adminFlags,
     adminMetrics,
     evalSet,
     runEval,
@@ -10,10 +13,11 @@ import {
     type CallSummary,
     type EvalItem,
     type EvalResult,
+    type FlaggedAnswer,
     type Metrics,
 } from "../lib/api"
 import { errorMessage, Loading, Masthead, Notice, PageFoot, useRequireSignIn } from "../ui"
-import { useStageEffect } from "../world/Stage"
+import { useStage, useStageEffect } from "../world/Stage"
 
 const PURPOSES: Record<string, string> = {
     interviewer: "Interviewer replies",
@@ -42,6 +46,97 @@ function Row({ name, summary }: { name: string; summary: CallSummary }) {
                 <span>{usd(summary.cost_usd)}</span>
             </p>
         </div>
+    )
+}
+
+/** How fast this browser draws the floor: the first picture, the people, and frames a second. */
+function SpeedReport() {
+    const { world } = useStage()
+    const [, tick] = React.useState(0)
+    React.useEffect(() => {
+        const timer = window.setInterval(() => tick((n) => n + 1), 1000)
+        return () => window.clearInterval(timer)
+    }, [])
+    if (!world) return null
+    const { stats, quality } = world
+    const fps = Math.round(stats.fps)
+    return (
+        <section className="speed">
+            <h2 className="section-title">How fast this browser draws the floor</h2>
+            <dl className="delivery-stats">
+                <div>
+                    <dt>First picture</dt>
+                    <dd>{ms(stats.firstFrameMs)} after opening</dd>
+                </div>
+                <div>
+                    <dt>Interviewers seated</dt>
+                    <dd>{ms(stats.readyMs)} after opening</dd>
+                </div>
+                <div>
+                    <dt>Frames a second</dt>
+                    <dd className={fps && fps < 30 ? "slow" : ""}>{fps || "—"}</dd>
+                </div>
+                <div>
+                    <dt>Picture</dt>
+                    <dd>
+                        {quality.tier} quality at {Math.round(quality.scale * 100)}% resolution, {stats.people} people
+                    </dd>
+                </div>
+            </dl>
+            <p className="hint">
+                Measured live in this tab. Below 30 frames a second the floor lowers its resolution, then its costliest effects, to stay
+                smooth (unless the waiting room is set to Sharpest).
+            </p>
+        </section>
+    )
+}
+
+/** Scores people marked as unfair; any can join the scoring test, unscored, for you to score. */
+function FlaggedAnswers({ onAdded }: { onAdded: () => void }) {
+    const [flags, setFlags] = React.useState<FlaggedAnswer[] | null>(null)
+    const [error, setError] = React.useState<string | null>(null)
+    React.useEffect(() => {
+        adminFlags().then(setFlags, (reason) => setError(errorMessage(reason)))
+    }, [])
+    if (error) return <Notice kind="error">{error}</Notice>
+    if (!flags?.length) return null
+    return (
+        <section className="flags">
+            <h2 className="section-title">Scores marked as unfair</h2>
+            <p className="hint">
+                Add an answer to the scoring test to check it against your own score. These are real answers, so they stay on this
+                computer and out of the repository.
+            </p>
+            <ol className="eval-items">
+                {flags.map((flag) => (
+                    <li key={flag.id}>
+                        <p className="eval-q">
+                            {flag.question} <small>Scored {flag.score}/10</small>
+                        </p>
+                        <blockquote>{flag.answer}</blockquote>
+                        {flag.note && <p className="hint">Their note: {flag.note}</p>}
+                        {flag.added ? (
+                            <p className="hint">In the scoring test.</p>
+                        ) : (
+                            <button
+                                type="button"
+                                className="textlink"
+                                onClick={() =>
+                                    addFlagToEval(flag.id)
+                                        .then(() => {
+                                            setFlags((now) => (now ?? []).map((f) => (f.id === flag.id ? { ...f, added: true } : f)))
+                                            onAdded()
+                                        })
+                                        .catch((reason) => setError(errorMessage(reason)))
+                                }
+                            >
+                                Add to the scoring test
+                            </button>
+                        )}
+                    </li>
+                ))}
+            </ol>
+        </section>
     )
 }
 
@@ -146,7 +241,9 @@ function ScoringTest() {
                 <ol className="eval-items">
                     {items.map((item) => (
                         <li key={item.id}>
-                            <p className="eval-q">{item.question}</p>
+                            <p className="eval-q">
+                                {item.question} {item.flagged && <small>Marked as unfair</small>}
+                            </p>
                             <blockquote>{item.answer}</blockquote>
                             <details>
                                 <summary>What a good answer covers</summary>
@@ -184,6 +281,7 @@ export default function Admin() {
     const { ready, problem } = useRequireSignIn()
     const [metrics, setMetrics] = React.useState<Metrics | null>(null)
     const [error, setError] = React.useState<string | null>(null)
+    const [testVersion, setTestVersion] = React.useState(0)
     useStageEffect((w) => w.overview({ shift: 0, tags: false }), [])
 
     React.useEffect(() => {
@@ -196,7 +294,7 @@ export default function Admin() {
         <div className="floating">
             <Masthead signedIn />
             <div className="veil" aria-hidden="true" />
-            <main className="wrap admin">
+            <main id="main" className="wrap admin">
                 <div className="page-title">
                     <div>
                         <h1>Under the hood</h1>
@@ -233,7 +331,9 @@ export default function Admin() {
                         </ol>
                     </>
                 )}
-                {metrics && <ScoringTest />}
+                <SpeedReport />
+                {metrics && <ScoringTest key={testVersion} />}
+                {metrics && <FlaggedAnswers onAdded={() => setTestVersion((n) => n + 1)} />}
             </main>
             <PageFoot />
         </div>
