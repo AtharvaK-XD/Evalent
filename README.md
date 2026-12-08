@@ -181,9 +181,6 @@ uv run --project backend python backend/scripts/run_eval.py
   sounds behind (`web/src/call/roomSound.ts`). This applies to the ElevenLabs voice;
   the browser's own speech voice cannot be routed through Web Audio, so in the free demo you hear
   the background sound but no echo.
-- With "keep recordings" on, each spoken answer is recorded and stored in this browser only
-  (IndexedDB, `web/src/call/recordings.ts`), and played back next to the answer in the report.
-  Nothing is uploaded; the report page has a button to delete them.
 
 ## The call
 
