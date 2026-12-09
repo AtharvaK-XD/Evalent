@@ -193,8 +193,6 @@ uv run --project backend python backend/scripts/run_eval.py
   the call, a box appears so you can type the answer instead (typed answers have no pace or filler
   words to measure). Keys: M mutes, T types, H asks for a hint, K takes time to think, C toggles
   captions, R the transcript. At the end you can save a picture from the table.
-- **Full screen.** Joining puts the call in full screen. Leaving it shows a warning and the last
-  question again; you get three warnings, and leaving a fourth time ends the interview.
 - **Questions.** Most come from the bank for your role, level and type. Each interview also has
   two or three about how you work and think ("How do you prefer to receive feedback…?"), with
   `qtype` `personal`; the first one opens the interview. The bank is every JSON file in
