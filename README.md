@@ -108,7 +108,6 @@ sofas.
   server-side fallbacks. Without a Claude key the demo scorer only checks rubric words and length.
 - **Practise the weak ones.** `POST /interviews/{id}/retry-weak` books a 15-minute interview with
   the questions you scored lowest on.
-- **Progress.** Your interviews page charts your scores over time.
 - **Memory.** A new interview with the same interviewer carries what they remember from your last
   finished one into the prompt, and questions from your last three interviews are avoided.
 - **Admin.** `/admin` shows the last 500 model calls by purpose: success rate, time to first word,
