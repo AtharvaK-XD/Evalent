@@ -87,8 +87,6 @@ sofas.
 - **Personalities.** Each interviewer has a job, background and manner
   (`backend/app/personas.py`), which goes into Claude's system prompt. The browser only sends an
   id, so it can never write instructions into the prompt.
-- **Panels.** Pick up to two more interviewers on setup. The lead opens and closes; questions go
-  round the panel, and each turn's `speaker` event tells the browser whose voice and face to use.
 - **Follow-up questions.** After each answer a quick structured check (`ASSESS_MODEL`, Haiku 5.5 by
   default, `backend/app/llm/prompts/assess.py`) judges it against the rubric. A vague or partial
   answer earns one follow-up on what it left out, if there is time; the engine decides, Claude
