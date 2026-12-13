@@ -104,8 +104,6 @@ sofas.
   long or very short answers and pauses, measured in the browser (`web/src/call/delivery.ts`).
   One structured call (`messages.parse` with a Pydantic model) to `REPORT_MODEL` with
   server-side fallbacks. Without a Claude key the demo scorer only checks rubric words and length.
-- **Practise the weak ones.** `POST /interviews/{id}/retry-weak` books a 15-minute interview with
-  the questions you scored lowest on.
 - **Memory.** A new interview with the same interviewer carries what they remember from your last
   finished one into the prompt, and questions from your last three interviews are avoided.
 - **Admin.** `/admin` shows the last 500 model calls by purpose: success rate, time to first word,
