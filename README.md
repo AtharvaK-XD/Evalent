@@ -78,10 +78,7 @@ sofas.
 - **People:** ten people walk the floor on machines that can draw them (six on slower ones), the
   extra four in other colours. Lip-sync blends each mouth shape into the next, gives each shape its
   own strength and moves the jaw.
-- Assets: `web/public/people` and `web/public/space` (about 27 MB; the browser loads what it
-  needs). Source FBX files are in `assets-src/people` (not served). `tools/convert-textures.py`
-  converts Rocketbox textures; `tools/inspect-fbx.mjs` lists what an FBX holds.
-
+  
 ## Interviewers, feedback and memory
 
 - **Personalities.** Each interviewer has a job, background and manner
