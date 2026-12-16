@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import jwt
 
-SUPABASE_URL = "https://test.supabase.co"
 SECRET = "test-secret-that-is-long-enough-for-hs256-signing"
 ALICE = "11111111-1111-4111-8111-111111111111"
 BOB = "22222222-2222-4222-8222-222222222222"
@@ -15,7 +14,7 @@ def token(user_id: str = ALICE, secret: str = SECRET, **overrides) -> str:
         "sub": user_id,
         "role": "authenticated",
         "aud": "authenticated",
-        "iss": f"{SUPABASE_URL}/auth/v1",
+        "iss": "evalent",
         "exp": int(time.time()) + 600,
     }
     claims.update(overrides)

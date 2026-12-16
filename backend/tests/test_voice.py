@@ -10,7 +10,7 @@ from app.llm.fake import FakeLLM
 from app.main import create_app
 from app.repos.memory import MemoryRepository
 from app.voice import RateLimiter
-from tests.helpers import ALICE, BOB, SECRET, SUPABASE_URL, auth
+from tests.helpers import ALICE, BOB, SECRET, auth
 
 SETUP = {"role": "AI Engineer", "level": "junior", "type": "mixed", "duration": 15}
 PCM = bytes(range(256)) * 40
@@ -41,7 +41,7 @@ def vendors() -> FakeVendors:
 
 
 async def start(vendors: FakeVendors, **keys):
-    settings = Settings(_env_file=None, supabase_url=SUPABASE_URL, supabase_jwt_secret=SECRET, **keys)
+    settings = Settings(_env_file=None, auth_secret=SECRET, **keys)
     outbound = httpx.AsyncClient(transport=httpx.MockTransport(vendors))
     app = create_app(settings, repo=MemoryRepository(), llm=FakeLLM(), http=outbound)
     return app, outbound

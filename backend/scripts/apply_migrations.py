@@ -1,5 +1,8 @@
 """Apply supabase/migrations/*.sql to the database in DATABASE_URL, once each.
 
+Works on Supabase and on any other Postgres with pgvector (Neon, for example). On a plain
+Postgres the first run adds the few Supabase pieces the early migrations refer to.
+
 Usage (from the project folder):
     uv run --project backend python backend/scripts/apply_migrations.py
 """
@@ -17,7 +20,27 @@ from app.config import PROJECT_ROOT, Settings  # noqa: E402
 MIGRATIONS = PROJECT_ROOT / "supabase" / "migrations"
 
 
+# What the early migrations expect from Supabase, for databases that are not Supabase. Accounts
+# live in public.users from migration 0007 on; these are never used for anything.
+SUPABASE_STAND_INS = """
+create schema if not exists auth;
+create table if not exists auth.users (
+    id uuid primary key,
+    email text,
+    raw_user_meta_data jsonb,
+    created_at timestamptz default now()
+);
+create or replace function auth.uid() returns uuid language sql stable as 'select null::uuid';
+do $$ begin
+    create role authenticated nologin;
+exception when duplicate_object then null;
+end $$;
+"""
+
+
 async def apply(connection: asyncpg.Connection) -> list[str]:
+    if await connection.fetchval("select to_regclass('auth.users') is null"):
+        await connection.execute(SUPABASE_STAND_INS)
     await connection.execute(
         """
         create table if not exists public.schema_migrations (

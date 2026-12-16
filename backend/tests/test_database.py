@@ -7,9 +7,11 @@ packages are missing.
 import shutil
 import socket
 import subprocess
+from datetime import timedelta
 
 import pytest
 
+from app.accounts import ResetCode, User, hash_password
 from app.config import PROJECT_ROOT
 from app.domain import (
     Interview,
@@ -25,6 +27,7 @@ from app.domain import (
     utcnow,
 )
 from app.questions import load_seed_questions
+from app.repos.accounts import PostgresAccounts
 from app.repos.postgres import PostgresRepository, create_pool
 from scripts.apply_migrations import apply
 from tests.helpers import ALICE, BOB
@@ -35,7 +38,9 @@ SUPABASE_STUB = """
 create role anon;
 create role authenticated;
 create schema auth;
-create table auth.users (id uuid primary key, raw_user_meta_data jsonb);
+create table auth.users (
+    id uuid primary key, email text, raw_user_meta_data jsonb, created_at timestamptz default now()
+);
 create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth, public to anon, authenticated;
@@ -76,6 +81,16 @@ async def test_migration_repository_and_row_level_security(database_url):
     try:
         async with pool.acquire() as connection:
             await connection.execute(SUPABASE_STUB)
+            # An account from the Supabase Auth days, and one that has no email to bring across.
+            await connection.execute(
+                "insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)",
+                ALICE,
+                "Alice@Example.com",
+                {"full_name": "Alice"},
+            )
+            await connection.execute(
+                "insert into auth.users (id) values ('33333333-3333-4333-8333-333333333333')"
+            )
             assert await apply(connection) == [
                 "0001_init.sql",
                 "0002_personal_questions.sql",
@@ -83,13 +98,29 @@ async def test_migration_repository_and_row_level_security(database_url):
                 "0004_resume_panel_coaching.sql",
                 "0005_rounds_practice.sql",
                 "0006_more_rounds_stories_flags.sql",
+                "0007_own_accounts.sql",
             ]
             assert await apply(connection) == []
-            await connection.execute(
-                "insert into auth.users values ($1, $2), ($3, null)", ALICE, {"full_name": "Alice"}, BOB
-            )
-            profiles = await connection.fetch("select name from public.profiles order by name nulls last")
-            assert [row["name"] for row in profiles] == ["Alice", None]
+            moved = await connection.fetch("select id::text, email, password_hash from public.users")
+            assert [tuple(row) for row in moved] == [(ALICE, "alice@example.com", None)]
+
+        accounts = PostgresAccounts(pool)
+        bob = User(id=BOB, email="bob@example.com", password_hash=hash_password("bob's password"))
+        assert await accounts.create_user(bob) is True
+        assert await accounts.create_user(User(email="bob@example.com", password_hash="x")) is False
+        assert (await accounts.user_by_email("bob@example.com")).id == BOB
+        assert await pool.fetchval("select count(*) from public.profiles where id = $1", BOB) == 1
+        later = utcnow() + timedelta(days=1)
+        await accounts.add_session("hash", BOB, later)
+        assert await accounts.take_session("hash") == (BOB, later)
+        assert await accounts.take_session("hash") is None
+        await accounts.put_reset(ResetCode(BOB, "code", later, utcnow()))
+        await accounts.count_reset_attempt(BOB)
+        assert (await accounts.get_reset(BOB)).attempts == 1
+        await accounts.save_login_state(BOB, 3, later)
+        await accounts.set_password(BOB, "new")
+        bob = await accounts.user_by_id(BOB)
+        assert (bob.password_hash, bob.failed_logins, bob.locked_until) == ("new", 0, None)
 
         repo = PostgresRepository(pool)
         seed = load_seed_questions()
@@ -157,9 +188,9 @@ async def test_migration_repository_and_row_level_security(database_url):
                 assert await connection.fetchval("select count(*) from public.messages") == expected * 2
                 assert await connection.fetchval("select count(*) from public.stories") == expected
                 assert await connection.fetchval("select count(*) from public.score_flags") == expected
-                # Rubrics and telemetry are never readable.
-                assert await connection.fetchval("select count(*) from public.questions") == 0
-                assert await connection.fetchval("select count(*) from public.llm_calls") == 0
+                # Rubrics, telemetry and accounts are never readable.
+                for table in ("questions", "llm_calls", "users", "auth_sessions", "password_resets"):
+                    assert await connection.fetchval(f"select count(*) from public.{table}") == 0
             # Nothing is writable, including the admin flag.
             await connection.execute("update public.profiles set is_admin = true")
             await connection.execute("delete from public.interviews")

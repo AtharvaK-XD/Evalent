@@ -1,4 +1,4 @@
-// Sign-up and sign-in through Supabase Auth's HTTP API (small and dependency-free).
+// Email and password accounts, kept by the Evalent backend (/auth/...).
 
 import { CONFIG } from "./config"
 
@@ -12,7 +12,6 @@ interface Session {
 }
 
 const SESSION_KEY = "evalent-session"
-const VERIFIER_KEY = "evalent-pkce-verifier"
 /** Refresh a little before the token runs out. */
 const EXPIRY_MARGIN = 60
 
@@ -40,68 +39,36 @@ function saveSession(data: any): Session {
     const session: Session = {
         access_token: data.access_token,
         refresh_token: data.refresh_token,
-        expires_at: data.expires_at ?? now() + (data.expires_in ?? 3600),
+        expires_at: data.expires_at ?? now() + 3600,
     }
     localStorage.setItem(SESSION_KEY, JSON.stringify(session))
     return session
 }
 
-function requireSetup() {
-    if (!CONFIG.supabaseUrl || !CONFIG.supabaseAnonKey) {
-        throw new Error("Sign-in is not set up yet. Add the Supabase URL and anon key to web/.env.local.")
-    }
-}
-
-function authUrl(path: string): string {
-    return `${CONFIG.supabaseUrl.replace(/\/+$/, "")}/auth/v1/${path}`
-}
-
-async function request(path: string, body?: unknown, token?: string): Promise<any> {
-    requireSetup()
+async function request(path: string, body: unknown): Promise<any> {
     let response: Response
     try {
-        response = await fetch(authUrl(path), {
+        response = await fetch(`${CONFIG.apiUrl.replace(/\/+$/, "")}/auth/${path}`, {
             method: "POST",
-            headers: {
-                apikey: CONFIG.supabaseAnonKey,
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: body ? JSON.stringify(body) : undefined,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
         })
     } catch {
-        throw new AuthError(0, "Cannot reach the sign-in service. Check your connection.")
+        throw new AuthError(0, "Cannot reach Evalent. Check your connection.")
     }
     const data = await response.json().catch(() => null)
     if (!response.ok) {
-        const message = data?.msg ?? data?.error_description ?? data?.message
-        throw new AuthError(response.status, message ?? "Sign-in failed. Please try again.")
+        const detail = typeof data?.detail === "string" ? data.detail : null
+        throw new AuthError(response.status, detail ?? "Something went wrong. Please try again.")
     }
     return data
 }
 
-/** Finishes a Google sign-in: swaps the ?code= in the address for a session. */
-async function exchangeCode(): Promise<void> {
-    const url = new URL(window.location.href)
-    const code = url.searchParams.get("code")
-    const failure = url.searchParams.get("error_description")
-    const verifier = sessionStorage.getItem(VERIFIER_KEY)
-    // Without our verifier this browser did not start the sign-in, so ignore it.
-    if (!verifier || (!code && !failure)) return
-    sessionStorage.removeItem(VERIFIER_KEY)
-    for (const name of ["code", "error", "error_code", "error_description"]) url.searchParams.delete(name)
-    window.history.replaceState(null, "", url.pathname + url.search)
-    if (!code) throw new Error(failure!)
-    saveSession(await request("token?grant_type=pkce", { auth_code: code, code_verifier: verifier }))
-}
-
-let exchanging: Promise<void> | null = null
 let refreshing: Promise<string | null> | null = null
 
 async function refresh(old: Session): Promise<string | null> {
     try {
-        const data = await request("token?grant_type=refresh_token", { refresh_token: old.refresh_token })
-        return saveSession(data).access_token
+        return saveSession(await request("refresh", { refresh_token: old.refresh_token })).access_token
     } catch (error) {
         // Another tab may have refreshed first; its session is then the good one.
         const latest = readSession()
@@ -115,9 +82,6 @@ async function refresh(old: Session): Promise<string | null> {
 }
 
 export async function getAccessToken(): Promise<string | null> {
-    requireSetup()
-    exchanging ??= exchangeCode().finally(() => (exchanging = null))
-    await exchanging
     const session = readSession()
     if (!session) return null
     if (session.expires_at - EXPIRY_MARGIN > now()) return session.access_token
@@ -126,43 +90,26 @@ export async function getAccessToken(): Promise<string | null> {
 }
 
 export async function signIn(email: string, password: string): Promise<void> {
-    saveSession(await request("token?grant_type=password", { email, password }))
+    saveSession(await request("signin", { email, password }))
 }
 
-/** Returns true when the user must confirm their email before signing in. */
-export async function signUp(email: string, password: string): Promise<boolean> {
-    const back = encodeURIComponent(window.location.origin + PATHS.login)
-    const data = await request(`signup?redirect_to=${back}`, { email, password })
-    if (!data?.access_token) return true
-    saveSession(data)
-    return false
+export async function signUp(email: string, password: string): Promise<void> {
+    saveSession(await request("signup", { email, password }))
 }
 
-function base64Url(bytes: Uint8Array): string {
-    return btoa(String.fromCharCode(...bytes))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "")
+/** Emails a six-digit code if the address has an account. */
+export async function sendResetCode(email: string): Promise<void> {
+    await request("forgot", { email })
 }
 
-/** Sends the browser to Google (PKCE flow). It returns to the history page. */
-export async function signInWithGoogle(): Promise<void> {
-    requireSetup()
-    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)))
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-    sessionStorage.setItem(VERIFIER_KEY, verifier)
-    const query = new URLSearchParams({
-        provider: "google",
-        redirect_to: window.location.origin + PATHS.history,
-        code_challenge: base64Url(new Uint8Array(digest)),
-        code_challenge_method: "s256",
-    })
-    window.location.assign(authUrl(`authorize?${query}`))
+/** Sets a new password with the emailed code, and signs in. */
+export async function resetPassword(email: string, code: string, password: string): Promise<void> {
+    saveSession(await request("reset", { email, code, password }))
 }
 
 export async function signOut(): Promise<void> {
     const session = readSession()
     localStorage.removeItem(SESSION_KEY)
     // Ending the session on the server is best effort; this browser is signed out either way.
-    if (session) await request("logout", undefined, session.access_token).catch(() => {})
+    if (session) await request("signout", { refresh_token: session.refresh_token }).catch(() => {})
 }

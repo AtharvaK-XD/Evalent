@@ -2,31 +2,31 @@
 
 A mock interview held on a 3D interview floor floating in space. You pick an interviewer, the
 camera flies you in (from space, round the table, down from above or on foot), and you sit down
-across from them. Claude decides what they say, they say it out loud with moving lips, and you
-answer out loud. Everything runs on your own machine except Claude, ElevenLabs (optional) and
-Supabase.
+across from them. Google Gemini decides what they say, they say it out loud with moving lips, and
+you answer out loud. It runs on Vercel (site and backend together) with a Postgres database;
+accounts are plain email and password, with reset codes sent by email.
 
 **Status: Phase 1 + redesign + Phase 3 feedback + realism pass.** Fifteen-plus question roles,
 streaming replies, five interviewers with their own personalities, panels of up to three,
 follow-up questions on vague answers, resumes, coding and design rounds, voice-only answers,
 delivery coaching, scored reports with spoken model answers, progress over time, and an admin
 page with model cost and speed. Questions are picked to fit your resume and job description with
-embeddings, and a scoring accuracy test measures how closely Claude's scores match a person's.
+embeddings, and a scoring accuracy test measures how closely the model's scores match a person's.
 
 ```
 Browser (React app in web/)
    │  the 3D floor (three.js) stays behind every page; pages float on top
-   │  Supabase Auth ──► access token
+   │  email + password ──► /api/auth ──► access token (reset codes by email over SMTP)
    │  interview turns stream as server-sent events (who speaks, then the words)
    │  each sentence ──► /voice/speech (ElevenLabs) or the browser's voice ──► the speaker's lips
    │  your answer: browser speech recognition ──► text, plus pace, pauses and fillers
    ▼
-FastAPI on localhost:8000
-   ├─ verifies the Supabase token
-   ├─ interview engine   (code decides the next move, including one follow-up; Claude words it)
-   ├─ Claude wrapper     (stream, retry once, refusal check, cost and latency log)
+FastAPI (Vercel function at /api, or localhost:8000)
+   ├─ accounts           (scrypt-hashed passwords, rotating sessions, emailed reset codes)
+   ├─ interview engine   (code decides the next move, including one follow-up; Gemini words it)
+   ├─ Gemini wrapper     (stream, retry once, block check, cost and latency log)
    ├─ voice              (ElevenLabs speech; keys never leave the server)
-   └─ Supabase Postgres  (row level security; the browser can only read its own rows)
+   └─ Postgres + pgvector (Supabase or Neon; the browser never reads it directly)
 ```
 
 ## The floor
@@ -82,13 +82,13 @@ sofas.
 ## Interviewers, feedback and memory
 
 - **Personalities.** Each interviewer has a job, background and manner
-  (`backend/app/personas.py`), which goes into Claude's system prompt. The browser only sends an
+  (`backend/app/personas.py`), which goes into the model's system prompt. The browser only sends an
   id, so it can never write instructions into the prompt.
 - **Follow-up questions.** After each answer a quick structured check (`ASSESS_MODEL`, Haiku 5.5 by
   default, `backend/app/llm/prompts/assess.py`) judges it against the rubric. A vague or partial
-  answer earns one follow-up on what it left out, if there is time; the engine decides, Claude
+  answer earns one follow-up on what it left out, if there is time; the engine decides, the model
   words it.
-- **Your resume.** Paste it, or load a PDF, .txt or .md file on setup. PDFs are read by Claude
+- **Your resume.** Paste it, or load a PDF, .txt or .md file on setup. PDFs are read by the model
   (`POST /resumes/extract`; nothing is stored until you book). The interviewer asks through your
   own projects and probes what the job description wants but the resume does not show.
 - **Coding and design rounds.** A coding interview opens an editor beside the table; a system
@@ -99,8 +99,8 @@ sofas.
   an outline of a strong answer (which you can hear read in your interviewer's voice); then
   strengths, things to work on and topics to revise, and **how you sounded**: pace, filler words,
   long or very short answers and pauses, measured in the browser (`web/src/call/delivery.ts`).
-  One structured call (`messages.parse` with a Pydantic model) to `REPORT_MODEL` with
-  server-side fallbacks. Without a Claude key the demo scorer only checks rubric words and length.
+  One structured call (JSON output checked against a Pydantic model) to
+  `GEMINI_REPORT_MODEL`. Without a model key the demo scorer only checks rubric words and length.
 - **Memory.** A new interview with the same interviewer carries what they remember from your last
   finished one into the prompt, and questions from your last three interviews are avoided.
 - **Admin.** `/admin` shows the last 500 model calls by purpose: success rate, time to first word,
@@ -142,7 +142,7 @@ sofas.
 - **Your data:** My interviews downloads a copy of everything (interviews, transcripts, reports,
   stories) and reminds you when your last copy is a day old. One button deletes every interview,
   answer, report and story, and the recordings in your browser. Email addresses and phone numbers are removed from resumes and
-  answers before they reach Claude, and from the server's logs. Each person can start 20
+  answers before they reach the model, and from the server's logs. Each person can start 20
   interviews a day (`DAILY_INTERVIEW_LIMIT`).
 
 ### Choosing questions
@@ -155,7 +155,7 @@ without it, from a local hashed bag-of-words model that needs no network.
 ### How far to trust the scores
 
 `backend/data/eval/answers.jsonl` holds 30 sample answers of deliberately varied quality. Score
-each one yourself on the admin page, then run the test: Claude scores the same answers through
+each one yourself on the admin page, then run the test: the model scores the same answers through
 the same prompt it uses for real interviews, and the page shows the average gap, how often the
 two land within one point, and Pearson and Spearman correlation. Scores people mark as unfair
 appear on the admin page; any of them can join the test, unscored, for you to score. Those are
@@ -218,22 +218,41 @@ powershell -ExecutionPolicy Bypass -File scripts\run-demo.ps1
 Then open <http://localhost:5173>. The demo uses a scripted interviewer, the browser's voice and
 an in-memory store, so it costs nothing and forgets everything when you stop it.
 
-## Run it for real
+## Put it on Vercel
 
-1. **Server settings.** Fill in `.env` (copied from `.env.example`): `SUPABASE_URL`,
-   `DATABASE_URL` (the *Session pooler* string), `ANTHROPIC_API_KEY`, and for the video
-   interviewer `SIMLI_API_KEY` and `ELEVENLABS_API_KEY`.
-2. **Database.** Create the tables once (and again after an update, for new migrations):
+The site and the backend deploy as one Vercel project: the site is built from `web/`, and
+`api/index.py` serves the backend at `/api` on the same address (see `vercel.json`).
+
+1. **Database.** Any Postgres with pgvector: Supabase (use the *Session pooler* connection
+   string) or Neon (Vercel > Storage > Create > Neon). Create the tables once, from this folder,
+   with `DATABASE_URL` in `.env`; run it again after updates that add migrations:
 
    ```powershell
    uv run --project backend python backend/scripts/apply_migrations.py
    ```
 
-3. **Sign-in.** In Supabase, Authentication > Providers: keep Email on (Google is optional and
-   needs a Google OAuth client). Under URL Configuration, add `http://localhost:5173/history`.
-4. **Site settings.** Copy `web/.env.example` to `web/.env.local` and add the Supabase URL and
-   anon key. Both are public; never put another key there.
-5. **Start both halves.**
+2. **Email.** Any SMTP service sends the password reset codes. With Gmail: turn on 2-Step
+   Verification, make an App Password (Google Account > Security > App passwords) and use
+   `smtp.gmail.com`, port `587`, your address and that App Password.
+3. **Import the GitHub repo** in Vercel (Add New > Project). Leave the root folder, framework and
+   build settings as they are; `vercel.json` sets them.
+4. **Environment variables** (Project Settings > Environment Variables), then redeploy:
+
+   | Name | Value |
+   |---|---|
+   | `DATABASE_URL` | the Postgres connection string |
+   | `AUTH_SECRET` | a long random string: `python -c "import secrets; print(secrets.token_hex(32))"` |
+   | `GEMINI_API_KEY` | your key from aistudio.google.com |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | your email service |
+   | `ADMIN_EMAILS` | who may open `/admin` (optional) |
+   | `SIMLI_API_KEY`, `ELEVENLABS_API_KEY` | the video interviewer (optional) |
+
+   Nothing needs setting for the site itself; it finds the backend at `/api`.
+
+## Run it on your computer
+
+1. Fill in `.env` (copied from `.env.example`) as above, and create the tables.
+2. Start both halves:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\run-backend.ps1
@@ -270,7 +289,9 @@ node tools/browser-check.mjs
 |-------------------------|--------------------------------------------------------------|
 | `backend/app/engine`    | Interview state machine                                      |
 | `backend/app/services`  | One interview turn: save, decide, stream, commit             |
-| `backend/app/llm`       | Claude wrapper, prompts, fake model                          |
+| `backend/app/llm`       | Gemini and Claude wrappers, prompts, fake model              |
+| `backend/app/accounts.py` | Sign-up, sign-in, sessions and reset codes                 |
+| `api/index.py`          | The backend as a Vercel function, under `/api`               |
 | `backend/app/voice.py`  | Simli sessions and ElevenLabs speech, with per-user limits   |
 | `backend/app/repos`     | Postgres and in-memory storage                               |
 | `supabase/migrations`   | Database schema and access rules                             |
@@ -279,16 +300,15 @@ node tools/browser-check.mjs
 
 ## How a turn stays safe
 
-The candidate's message is saved before Claude is called, but the interview only moves on when
+The candidate's message is saved before the model is called, but the interview only moves on when
 the interviewer's reply is saved. If a call fails or the page closes mid-reply, **Try again**
 produces the owed reply, and a resent message is never counted twice.
 
-## Notes on the Claude calls
+## Notes on the model calls
 
-- Interviewer model, effort and thinking mode are settings (`INTERVIEWER_MODEL`,
-  `INTERVIEWER_EFFORT`, `INTERVIEWER_THINKING`). If replies take more than about 2 seconds to
-  start, try `INTERVIEWER_THINKING=between_tools`.
-- Server-side refusal fallback is on. If the API rejects a request that uses it, the app
-  retries without it and logs a warning.
-- Every Claude call is recorded in `llm_calls` with tokens, latency and estimated cost. Speech
-  and avatar minutes are not recorded there yet.
+- Gemini is used whenever `GEMINI_API_KEY` is set (Claude otherwise, with `ANTHROPIC_API_KEY`).
+  Models and how much they think are settings: `GEMINI_INTERVIEWER_MODEL`,
+  `GEMINI_INTERVIEWER_THINKING` and so on (see `.env.example`).
+- The calls go straight to Gemini's REST API; the key travels in a header, never in an address.
+- Every call is recorded in `llm_calls` with tokens, latency and estimated cost. Speech and avatar
+  minutes are not recorded there yet.

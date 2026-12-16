@@ -1,4 +1,4 @@
-"""Local demo server: no Supabase, no Claude, no keys, no cost.
+"""Local demo server: no database, no model, no keys, no cost.
 
 It uses an in-memory database and a scripted interviewer so the whole flow can be
 clicked through. It serves its own sign-in token, so it only listens on 127.0.0.1.
@@ -20,7 +20,6 @@ from app.llm.fake import FakeLLM  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.repos.memory import MemoryRepository  # noqa: E402
 
-DEMO_URL = "http://demo.invalid"
 DEMO_SECRET = uuid4().hex + uuid4().hex  # new on every start
 DEMO_USER = "00000000-0000-4000-8000-000000000001"
 
@@ -28,8 +27,7 @@ DEMO_USER = "00000000-0000-4000-8000-000000000001"
 def build_app():
     settings = Settings(
         _env_file=None,
-        supabase_url=DEMO_URL,
-        supabase_jwt_secret=DEMO_SECRET,
+        auth_secret=DEMO_SECRET,
         cors_origins="http://localhost:5173,http://127.0.0.1:5173",
     )
     app = create_app(settings, repo=MemoryRepository(), llm=FakeLLM(delay=0.04, follow_ups=True))
@@ -41,7 +39,7 @@ def build_app():
             "email": "demo@example.com",
             "role": "authenticated",
             "aud": "authenticated",
-            "iss": f"{DEMO_URL}/auth/v1",
+            "iss": "evalent",
             "exp": int(time.time()) + 12 * 3600,
         }
         return {"access_token": jwt.encode(claims, DEMO_SECRET, algorithm="HS256")}

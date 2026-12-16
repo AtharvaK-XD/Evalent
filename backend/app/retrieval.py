@@ -1,7 +1,8 @@
 """Choosing questions that fit the candidate, and finding gaps between a resume and a job.
 
-Text is turned into vectors by an Embedder. With VOYAGE_API_KEY set it is Voyage AI's model;
-without it, a local hashed bag-of-words embedder that needs no network. Questions are ranked by
+Text is turned into vectors by an Embedder: Gemini's embedding model when GEMINI_API_KEY is set,
+Voyage AI's with VOYAGE_API_KEY, and otherwise a local hashed bag-of-words embedder that needs no
+network. Questions are ranked by
 cosine similarity to the candidate's resume and job description, then spread out with maximal
 marginal relevance (MMR) so the interview does not ask five questions about the same thing.
 """
@@ -36,6 +37,8 @@ Vector = list[float]
 
 class Embedder(Protocol):
     name: str
+    # How similar a resume line must be to a job requirement to count as showing it.
+    match_threshold: float
 
     async def embed(self, texts: Sequence[str], kind: str) -> list[Vector]:
         """One unit-length vector per text. kind is "query" or "document"."""
@@ -62,6 +65,7 @@ class LocalEmbedder:
     """Hashed words and word pairs. Rough, but free, instant and private."""
 
     name = "local"
+    match_threshold = 0.3
 
     async def embed(self, texts: Sequence[str], kind: str) -> list[Vector]:
         return [self.vector(text) for text in texts]
@@ -83,6 +87,7 @@ class VoyageEmbedder:
     """Voyage AI embeddings over its HTTP API. Falls back to LocalEmbedder if a call fails."""
 
     name = "voyage"
+    match_threshold = 0.45
     URL = "https://api.voyageai.com/v1/embeddings"
 
     def __init__(self, api_key: str, http: httpx.AsyncClient, model: str = "voyage-3.5-lite") -> None:
@@ -107,6 +112,52 @@ class VoyageEmbedder:
             return vectors
         except (httpx.HTTPError, KeyError, ValueError) as error:
             logger.warning("Voyage embeddings failed, using local ones: %s", error)
+            return await self.fallback.embed(texts, kind)
+
+
+class GeminiEmbedder:
+    """Gemini embeddings over its REST API, cut to 1024 numbers to fit the database columns.
+
+    Falls back to LocalEmbedder if a call fails, so an interview never stops for it.
+    """
+
+    name = "gemini"
+    # Gemini's vectors sit closer together than Voyage's; unrelated lines score around 0.5.
+    match_threshold = 0.65
+    BATCH = 100
+
+    def __init__(self, api_key: str, http: httpx.AsyncClient, model: str = "gemini-embedding-001") -> None:
+        self.api_key, self.http, self.model = api_key, http, model
+        self.fallback = LocalEmbedder()
+
+    async def embed(self, texts: Sequence[str], kind: str) -> list[Vector]:
+        if not texts:
+            return []
+        task = "RETRIEVAL_QUERY" if kind == "query" else "RETRIEVAL_DOCUMENT"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:batchEmbedContents"
+        try:
+            vectors: list[Vector] = []
+            for start in range(0, len(texts), self.BATCH):
+                requests = [
+                    {
+                        "model": f"models/{self.model}",
+                        "content": {"parts": [{"text": text[:8000] or " "}]},
+                        "taskType": task,
+                        "outputDimensionality": DIMENSIONS,
+                    }
+                    for text in texts[start : start + self.BATCH]
+                ]
+                response = await self.http.post(
+                    url, headers={"x-goog-api-key": self.api_key}, json={"requests": requests}, timeout=30.0
+                )
+                response.raise_for_status()
+                # Shortened Gemini vectors are not unit length, so normalise them.
+                vectors += [_normalise(e["values"]) for e in response.json()["embeddings"]]
+            if len(vectors) != len(texts):
+                raise ValueError("Gemini returned the wrong number of embeddings")
+            return vectors
+        except (httpx.HTTPError, KeyError, ValueError) as error:
+            logger.warning("Gemini embeddings failed, using local ones: %s", error)
             return await self.fallback.embed(texts, kind)
 
 
@@ -186,7 +237,7 @@ async def gaps(embedder: Embedder, resume: str, job_description: str) -> list[di
     resume_terms = set(terms(resume))
     req_vectors = await embedder.embed(wanted, "query")
     line_vectors = await embedder.embed(lines, "document") if lines else []
-    threshold = 0.45 if embedder.name == "voyage" else 0.3
+    threshold = getattr(embedder, "match_threshold", 0.3)
     out = []
     for requirement, vector in zip(wanted, req_vectors, strict=True):
         keys = set(terms(requirement))

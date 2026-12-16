@@ -1,4 +1,4 @@
-// The sign-in client against a stand-in Supabase (no network, no real accounts).
+// The sign-in client against a stand-in backend (no network, no real accounts).
 
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
@@ -13,7 +13,6 @@ type Reply = { status?: number; body?: unknown }
 
 let calls: { url: string; headers: Record<string, string>; body: any }[]
 let replies: Reply[]
-let visited: string[]
 let auth: typeof import("./auth")
 let CONFIG: typeof import("./config").CONFIG
 
@@ -24,21 +23,11 @@ const session = (name: string, expires_at = soon()) => ({
     expires_at,
 })
 
-function visit(href: string) {
-    const url = new URL(href)
-    vi.stubGlobal("window", {
-        location: { href, origin: url.origin, assign: (to: string) => visited.push(to) },
-        history: { replaceState: (_: unknown, __: string, to: string) => visited.push(to) },
-    })
-}
-
 beforeEach(async () => {
     calls = []
     replies = []
-    visited = []
     vi.stubGlobal("localStorage", new Store())
     vi.stubGlobal("sessionStorage", new Store())
-    visit("https://site.test/history")
     vi.stubGlobal("fetch", async (url: string, init: any) => {
         calls.push({ url, headers: init.headers, body: init.body && JSON.parse(init.body) })
         const reply = replies.shift() ?? {}
@@ -47,7 +36,7 @@ beforeEach(async () => {
     // Fresh modules for each test, so no shared promises carry over.
     vi.resetModules()
     CONFIG = (await import("./config")).CONFIG
-    Object.assign(CONFIG, { supabaseUrl: "https://proj.supabase.co/", supabaseAnonKey: "public-key" })
+    CONFIG.apiUrl = "https://site.test/api/"
     auth = await import("./auth")
 })
 
@@ -55,27 +44,39 @@ describe("sign in", () => {
     test("a password sign-in stores the session", async () => {
         replies.push({ body: { ...session("a"), user: {} } })
         await auth.signIn("a@example.com", "pw")
-        expect(calls[0].url).toBe("https://proj.supabase.co/auth/v1/token?grant_type=password")
-        expect(calls[0].headers.apikey).toBe("public-key")
+        expect(calls[0].url).toBe("https://site.test/api/auth/signin")
+        expect(calls[0].body).toEqual({ email: "a@example.com", password: "pw" })
         expect(await auth.getAccessToken()).toBe("access-a")
         expect(calls).toHaveLength(1)
     })
 
     test("the server's message is shown when it fails", async () => {
-        replies.push({ status: 400, body: { msg: "Invalid login credentials" } })
-        await expect(auth.signIn("a@example.com", "no")).rejects.toThrow("Invalid login credentials")
+        replies.push({ status: 401, body: { detail: "That email and password do not match." } })
+        await expect(auth.signIn("a@example.com", "no")).rejects.toThrow("do not match")
         expect(await auth.getAccessToken()).toBeNull()
     })
 
-    test("sign-up waits for email confirmation when no session comes back", async () => {
-        replies.push({ body: { id: "user" } })
-        expect(await auth.signUp("a@example.com", "password1")).toBe(true)
-        expect(calls[0].url).toContain("signup?redirect_to=https%3A%2F%2Fsite.test%2Flogin")
+    test("sign-up signs straight in", async () => {
+        replies.push({ body: session("new") })
+        await auth.signUp("a@example.com", "password1")
+        expect(calls[0].url).toBe("https://site.test/api/auth/signup")
+        expect(await auth.getAccessToken()).toBe("access-new")
+    })
+})
+
+describe("forgotten password", () => {
+    test("a code is asked for, then used to set a new password and sign in", async () => {
+        replies.push({ body: { sent: true } }, { body: session("reset") })
+        await auth.sendResetCode("a@example.com")
+        await auth.resetPassword("a@example.com", "123456", "new password")
+        expect(calls.map((c) => c.url.split("/").at(-1))).toEqual(["forgot", "reset"])
+        expect(calls[1].body).toEqual({ email: "a@example.com", code: "123456", password: "new password" })
+        expect(await auth.getAccessToken()).toBe("access-reset")
     })
 
-    test("missing settings are explained", async () => {
-        CONFIG.supabaseAnonKey = ""
-        await expect(auth.getAccessToken()).rejects.toThrow("not set up")
+    test("a wrong code is explained", async () => {
+        replies.push({ status: 400, body: { detail: "That code is wrong or has expired. Ask for a new one." } })
+        await expect(auth.resetPassword("a@example.com", "000000", "new password")).rejects.toThrow("wrong")
     })
 })
 
@@ -103,33 +104,10 @@ describe("expired sessions", () => {
     })
 })
 
-describe("Google", () => {
-    test("the code is exchanged using the verifier that started the sign-in", async () => {
-        await auth.signInWithGoogle()
-        const start = new URL(visited[0])
-        expect(start.pathname).toBe("/auth/v1/authorize")
-        expect(start.searchParams.get("code_challenge_method")).toBe("s256")
-        const verifier = sessionStorage.getItem("evalent-pkce-verifier")!
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-        expect(start.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"))
-
-        visit("https://site.test/history?code=abc")
-        replies.push({ body: session("g") })
-        expect(await auth.getAccessToken()).toBe("access-g")
-        expect(calls[0].body).toEqual({ auth_code: "abc", code_verifier: verifier })
-        expect(visited.at(-1)).toBe("/history")
-    })
-
-    test("a code this browser did not ask for is ignored", async () => {
-        visit("https://site.test/history?code=planted")
-        expect(await auth.getAccessToken()).toBeNull()
-        expect(calls).toHaveLength(0)
-    })
-})
-
 test("sign out forgets the session and tells the server", async () => {
     localStorage.setItem("evalent-session", JSON.stringify(session("a")))
     await auth.signOut()
     expect(localStorage.getItem("evalent-session")).toBeNull()
-    expect(calls[0].headers.Authorization).toBe("Bearer access-a")
+    expect(calls[0].url).toBe("https://site.test/api/auth/signout")
+    expect(calls[0].body).toEqual({ refresh_token: "refresh-a" })
 })

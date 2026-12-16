@@ -21,14 +21,16 @@ export async function signIn(_email: string, _password: string): Promise<void> {
     sessionStorage.removeItem(SIGNED_OUT)
 }
 
-export async function signUp(_email: string, _password: string): Promise<boolean> {
+export async function signUp(_email: string, _password: string): Promise<void> {
     sessionStorage.removeItem(SIGNED_OUT)
-    return false
 }
 
-export async function signInWithGoogle(): Promise<void> {
+/** The demo sends no email; any six digits are accepted as the code. */
+export async function sendResetCode(_email: string): Promise<void> {}
+
+export async function resetPassword(_email: string, code: string, _password: string): Promise<void> {
+    if (!/^\d{6}$/.test(code.replace(/\D/g, ""))) throw new Error("Enter the six-digit code.")
     sessionStorage.removeItem(SIGNED_OUT)
-    window.location.assign(PATHS.history)
 }
 
 export async function signOut(): Promise<void> {

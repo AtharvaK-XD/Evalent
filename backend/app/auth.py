@@ -1,6 +1,5 @@
-"""Verifies the Supabase access token sent by the browser."""
+"""Verifies the access token the browser sends with each request (issued by app.accounts)."""
 
-import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -8,8 +7,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-ASYMMETRIC_ALGORITHMS = ("ES256", "RS256")
-AUDIENCE = "authenticated"
+from app.accounts import AUDIENCE, ISSUER
 
 
 @dataclass(frozen=True)
@@ -19,26 +17,18 @@ class CurrentUser:
 
 
 class TokenVerifier:
-    def __init__(self, supabase_url: str, jwt_secret: str = "", jwks_client=None) -> None:
-        self.issuer = f"{supabase_url.rstrip('/')}/auth/v1"
-        self.jwt_secret = jwt_secret
-        self.jwks = jwks_client or jwt.PyJWKClient(f"{self.issuer}/.well-known/jwks.json", cache_keys=True)
+    def __init__(self, secret: str, issuer: str = ISSUER) -> None:
+        self.secret = secret
+        self.issuer = issuer
 
     async def verify(self, token: str) -> CurrentUser:
         """Raises jwt.PyJWTError or ValueError for anything that is not a valid user token."""
-        algorithm = jwt.get_unverified_header(token).get("alg")
-        # The key is chosen by algorithm, and only that algorithm is then accepted.
-        if algorithm == "HS256" and self.jwt_secret:
-            key = self.jwt_secret
-        elif algorithm in ASYMMETRIC_ALGORITHMS:
-            signing_key = await asyncio.to_thread(self.jwks.get_signing_key_from_jwt, token)
-            key = signing_key.key
-        else:
-            raise jwt.InvalidAlgorithmError("Unsupported signing algorithm")
+        if not self.secret:
+            raise jwt.InvalidKeyError("AUTH_SECRET is not set")
         claims = jwt.decode(
             token,
-            key,
-            algorithms=[algorithm],
+            self.secret,
+            algorithms=["HS256"],
             audience=AUDIENCE,
             issuer=self.issuer,
             options={"require": ["exp", "sub", "aud", "iss"]},
@@ -65,9 +55,5 @@ async def get_current_user(
         raise _unauthorized()
     try:
         return await request.app.state.verifier.verify(credentials.credentials)
-    except jwt.PyJWKClientConnectionError as error:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "Could not reach the sign-in service"
-        ) from error
     except (jwt.PyJWTError, ValueError) as error:
         raise _unauthorized() from error
