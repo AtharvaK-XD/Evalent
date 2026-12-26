@@ -106,8 +106,6 @@ sofas.
 - **Admin.** `/admin` shows the last 500 model calls by purpose: success rate, time to first word,
   total time, tokens (and cached tokens) and cost, plus cost per interview. Open in the demo;
   otherwise only for the emails in `ADMIN_EMAILS`.
-- Migrations: `0003_interviewers_and_reports.sql` adds interviewers and reports;
-  `0004_resume_panel_coaching.sql` adds resumes, panels, delivery and speakers, and the coding type.
 
 ## Rounds and practice
 
