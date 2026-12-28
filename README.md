@@ -254,10 +254,6 @@ The site and the backend deploy as one Vercel project: the site is built from `w
    powershell -ExecutionPolicy Bypass -File scripts\run-backend.ps1
    ```
 
-   ```powershell
-   npm run dev --prefix web
-   ```
-
 ## Checks
 
 ```powershell
