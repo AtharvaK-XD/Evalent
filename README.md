@@ -75,9 +75,6 @@ sofas.
   "Sharpest" in the waiting room never lowers the resolution. Phones draw less but at their own
   sharpness. The picture is never blurred on purpose: no depth of field or motion blur. The admin
   page shows how fast this browser drew the first picture and the people, and frames a second.
-- **People:** ten people walk the floor on machines that can draw them (six on slower ones), the
-  extra four in other colours. Lip-sync blends each mouth shape into the next, gives each shape its
-  own strength and moves the jaw.
   
 ## Interviewers, feedback and memory
 
