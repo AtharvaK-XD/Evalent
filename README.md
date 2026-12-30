@@ -218,12 +218,7 @@ The site and the backend deploy as one Vercel project: the site is built from `w
 
 1. **Database.** Any Postgres with pgvector: Supabase (use the *Session pooler* connection
    string) or Neon (Vercel > Storage > Create > Neon). Create the tables once, from this folder,
-   with `DATABASE_URL` in `.env`; run it again after updates that add migrations:
-
-   ```powershell
-   uv run --project backend python backend/scripts/apply_migrations.py
-   ```
-
+   with `DATABASE_URL` in `.env`; run it again after updates that add migrations.
 2. **Email.** Any SMTP service sends the password reset codes. With Gmail: turn on 2-Step
    Verification, make an App Password (Google Account > Security > App passwords) and use
    `smtp.gmail.com`, port `587`, your address and that App Password.
