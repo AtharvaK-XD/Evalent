@@ -222,9 +222,7 @@ The site and the backend deploy as one Vercel project: the site is built from `w
 2. **Email.** Any SMTP service sends the password reset codes. With Gmail: turn on 2-Step
    Verification, make an App Password (Google Account > Security > App passwords) and use
    `smtp.gmail.com`, port `587`, your address and that App Password.
-3. **Import the GitHub repo** in Vercel (Add New > Project). Leave the root folder, framework and
-   build settings as they are; `vercel.json` sets them.
-4. **Environment variables** (Project Settings > Environment Variables), then redeploy:
+3. **Environment variables** (Project Settings > Environment Variables), then redeploy:
 
    | Name | Value |
    |---|---|
