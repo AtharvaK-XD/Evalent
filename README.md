@@ -53,9 +53,6 @@ sofas.
   carries moods made of ARKit blendshapes (warm, interested, thinking, concerned) and their lips
   follow every sentence through 15 viseme blendshapes (`world/face.ts`). Long hair swings with
   head movement. In a panel, the others sit either side, and all of them look at you.
-- **People:** Microsoft Rocketbox avatars (MIT licence) with Rocketbox's own motion capture: 76
-  clips for sitting, idling, four walk styles, talking, listening, laughing, phone calls, drinking,
-  reading and sofa sitting. Phones, cups and folders sit in their hands (`world/props.ts`).
 - **Light and lens:** physically based materials with light scattering in skin, sheen on cloth
   and hair (`world/materials.ts`); an orbital day and night where the sun sweeps shadows across
   the floor and, in Earth's shadow, the pendant lamps take over (`world/sky.ts`); and a camera
